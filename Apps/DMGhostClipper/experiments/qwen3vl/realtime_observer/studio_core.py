@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import sqlite3, json, hashlib, time, os, shutil, subprocess, uuid, math
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from clip_render import probe, VIDEO, FLAGS
 
 DEFAULTS = {
@@ -142,6 +142,9 @@ class EditProject(Contract):
     path: str
     candidate: str
     format: str
+    sha256: str=""
+    dna: dict=field(default_factory=dict)
+    version=2
 
 
 @dataclass

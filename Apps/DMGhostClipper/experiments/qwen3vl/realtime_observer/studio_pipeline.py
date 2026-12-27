@@ -36,6 +36,22 @@ def duration(p):
     return list(fx.starts(p.cuts))[-1] + p.cuts[-1].duration
 
 
+def inspect_media(path,p):
+    warnings=[]
+    frames=run("ffmpeg","-v","error","-nostdin","-i",path,"-vf",f"fps={5/duration(p):.9f},scale=64:36,format=gray","-frames:v",5,"-f","rawvideo","-")
+    size=64*36
+    samples=[frames[i:i+size] for i in range(0,len(frames),size)]
+    if not samples or len(samples[-1])!=size:raise ValueError("Amostra de vídeo incompleta")
+    levels=[round(sum(x)/size,1) for x in samples]
+    if min(levels)<6:warnings.append("Fotograma muito escuro")
+    if len(set(samples))==1:warnings.append("Imagem potencialmente imóvel")
+    audio=run("ffmpeg","-v","error","-nostdin","-i",path,"-vn","-t","120","-ac","1","-ar","8000","-f","s16le","-")
+    if not audio:raise ValueError("Áudio vazio")
+    if not any(audio):warnings.append("Silêncio digital")
+    for a,b,_ in p.lines():
+        if not 0<=a<b<=duration(p)+.001:raise ValueError("Legenda fora da timeline")
+    return dict(luma=levels,warnings=warnings)
+
 def quality(path, p):
     verify(path)
     streams = json.loads(
@@ -59,7 +75,7 @@ def quality(path, p):
     ):
         raise ValueError(f"QC · {w}×{h}, {fps} fps, {d}s, desvio {sync}s")
     return dict(
-        width=w, height=h, fps=fps, duration=d, av_delta=sync, sha256=digest(path)
+        width=w, height=h, fps=fps, duration=d, av_delta=sync, sha256=digest(path),**inspect_media(path,p)
     )
 
 
@@ -236,11 +252,14 @@ class Pipeline:
     def queue(self, asset, candidate, p):
         p.validate()
         data = p.dumps()
-        key = hashlib.sha256((asset + candidate + data).encode()).hexdigest()[:26]
+        dna=self.l.settings()["Content DNA"]
+        key = hashlib.sha256((asset + candidate + data+dump(dna)).encode()).hexdigest()[:26]
         path = self.l.home / "projects" / (key + ".dmgclip")
         if not path.exists():
             atomic(path, data)
-        self.l.put(key, asset, EditProject(str(path), candidate, p.format))
+        if path.read_text("utf8")!=data:
+            raise ValueError("Versão alterada. Guarda como novo projeto.")
+        self.l.put(key, asset, EditProject(str(path), candidate, p.format,digest(path),dna))
         clips = self.l.get(asset).get("clips")
         target = Path(clips) / key if clips else self.l.home / "exports" / key
         self.l.enqueue(key, "render", asdict(RenderJob(key, str(target))))
@@ -256,12 +275,14 @@ class Pipeline:
         ):
             raise OSError("Reserva de espaço atingida no disco de exportação.")
         project = l.get(key)
+        if project.get("sha256") and digest(project["path"])!=project["sha256"]:
+            raise ValueError("Projeto alterado depois de entrar na fila")
         p = Project.load(project["path"])
         asset = l.rows("select asset from items where id=?", key)[0][0]
         if digest(l.get(asset)["path"]) != asset:
             raise ValueError("Conteúdo original alterado")
         settings = l.settings()
-        dna = settings["Content DNA"]
+        dna = project.get("dna") or settings["Content DNA"]
         path = folder / "video.mp4"
         if not path.exists():
             job = self.engines.renderer()

@@ -58,3 +58,13 @@ class Production(unittest.TestCase):
             ai.c["memory_mb"]=0
             ai.ask("x","hi")
             self.assertIn(":1234/",client.post.call_args.args[0])
+
+    def test_quality_warnings(self):
+        from unittest.mock import patch, Mock
+        p=Mock()
+        p.cuts=[Cut("x",2)]
+        p.lines.return_value=[(1,2,"ola")]
+        with patch("studio_pipeline.run",side_effect=[bytes(64*36*5),bytes(100)]*2):
+            self.assertEqual(len(inspect_media("x",p)["warnings"]),3)
+            p.lines.return_value=[(1,3,"ola")]
+            with self.assertRaises(ValueError):inspect_media("x",p)

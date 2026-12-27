@@ -20,3 +20,16 @@ class Production(unittest.TestCase):
             self.assertEqual(getattr(p.engines,name)(42),"42")
             self.assertIs(p.l,self.l)
 
+
+    def test_bench(self):
+        from studio_bench import compare
+        ref=dict(annotated=True,duration=10,highlights=[3,8],text="Que jogada",events=[dict(at=3,kind="action")])
+        for engine,key in [("clipper","clips"),("auto","moments"),("creator","candidates")]:
+            x=dict(start=2,end=4)
+            data={key:[x,x],"events":[],"text":"que"}
+            r=compare(ref,engine,data)
+            self.assertEqual(r["wer"],.5)
+            self.assertEqual(r["highlights"],dict(tp=1,fp=1,fn=1,precision=.5,recall=.5))
+            self.assertEqual(r["events"]["action"]["fn"],1)
+            x["end"]=12
+            with self.assertRaises(ValueError):compare(ref,engine,data)

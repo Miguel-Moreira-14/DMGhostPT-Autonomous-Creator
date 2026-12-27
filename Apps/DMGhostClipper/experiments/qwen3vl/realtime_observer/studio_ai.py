@@ -198,6 +198,7 @@ def sample(lib, asset, media, ai, stop=None):
     last_model = -30
     try:
         while start < media["duration"] - 0.01:
+            lib.checkpoint(asset)
             if stop and stop.is_set():
                 raise InterruptedError()
             span = min(30, media["duration"] - start)

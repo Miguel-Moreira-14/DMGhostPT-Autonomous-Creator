@@ -327,7 +327,9 @@ class App(tk.Tk):
         if name == "Publicação":
             button(bar, "Aprovar pacote", self.approve, True)
         if name == "Fila de processamento":
-            button(bar, "Repetir falha", self.retry, True)
+            button(bar, "Retomar", self.retry, True)
+            button(bar,"Priorizar",lambda:(self.lib.prioritise(self.selected()),self.refresh()))
+            button(bar,"Cancelar",self.cancel_job)
         if name == "Diagnóstico e logs":
             button(bar, "Testar OBS e Aitum", lambda: self.commands.put("diagnose"))
             button(bar, "Backup", self.backup)
@@ -432,7 +434,7 @@ class App(tk.Tk):
                     r["status"],
                     r["kind"],
                     r["error"] or f'{r["checkpoint"]:.1f}s · {r["id"]}',
-                    dict(r),
+                    dict(r,history=[dict(x) for x in l.rows("select * from job_history where job=? order by rowid desc limit 10",r["id"])]),
                 )
         else:
             for r in l.rows("select * from requests order by at desc limit 10"):
@@ -534,10 +536,12 @@ class App(tk.Tk):
             self.refresh()
 
     def retry(self):
-        self.lib.change(
-            "update jobs set status='pending',error='' where id=? and status='failed'",
-            self.selected(),
-        )
+        self.lib.retry(self.selected())
+        self.refresh()
+
+    def cancel_job(self):
+        if not self.lib.cancel(self.selected()):
+            raise ValueError("Só é possível cancelar trabalhos pendentes ou análises em curso.")
         self.refresh()
 
     def import_media(self):

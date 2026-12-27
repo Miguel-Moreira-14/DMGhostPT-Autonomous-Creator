@@ -217,8 +217,13 @@ class Library:
             (self.home / sub).mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.home / "data/library.db", timeout=30)
         self.db.row_factory = sqlite3.Row
-        if self.db.execute("pragma user_version").fetchone()[0] > 1:
+        schema=self.db.execute("pragma user_version").fetchone()[0]
+        if schema>2:
             raise RuntimeError("Esquema mais recente")
+        if schema==1:
+            dest=sqlite3.connect(self.home/"data"/("pre-v2-"+uuid.uuid4().hex+".db"))
+            try:self.db.backup(dest)
+            finally:dest.close()
         self.db.executescript("""
         pragma journal_mode=WAL;
         create table if not exists items(id text primary key,asset text,type text,v int,payload text,approved int default 0);
@@ -229,7 +234,17 @@ class Library:
         create table if not exists log(at real,level text,message text);
         create table if not exists requests(token text primary key,at real,status text,path text);
         create table if not exists reviews(source text primary key,payload text not null);
-        pragma user_version=1;""")
+        """)
+        if schema<2:
+            with self.db:
+                self.db.execute("begin immediate")
+                if self.db.execute("pragma user_version").fetchone()[0]<2:
+                    for col in ("priority integer default 0","retries integer default 0","ready real default 0","cancel integer default 0"):
+                        self.db.execute("alter table jobs add column "+col)
+                    self.db.execute("create table job_history(job text, at real, status text, checkpoint real, error text)")
+                    self.db.execute("create index job_trace on job_history(job)")
+                    self.db.execute("create trigger job_state after update of status on jobs begin insert into job_history values(new.id,unixepoch(),new.status,new.checkpoint,new.error); end")
+                    self.db.execute("pragma user_version=2")
 
     def rows(self, sql, *params):
         return self.db.execute(sql, params).fetchall()
@@ -313,7 +328,21 @@ class Library:
         )
 
     def recover(self):
-        self.change("update jobs set status='pending' where status='running'")
+        self.change("update jobs set status=case when cancel then 'cancelled' else 'pending' end where status='running'")
+
+    def cancel(self,id):
+        return self.change("""update jobs set cancel=1,status=case when status='pending' then 'cancelled' else status end
+            where id=? and (status='pending' or (status='running' and kind='analyse'))""",id)
+
+    def retry(self,id):
+        return self.change("update jobs set status='pending',cancel=0,ready=0,retries=0,error='' where id=? and status in ('failed','cancelled')",id)
+
+    def prioritise(self,id):
+        return self.change("update jobs set priority=priority+1 where id=? and status='pending'",id)
+
+    def checkpoint(self,id):
+        if self.rows("select 1 from jobs where id=? and cancel=1",id):
+            raise InterruptedError()
 
     def backup(self):
         tmp = self.home / "data" / (uuid.uuid4().hex + ".tmp")
@@ -407,7 +436,7 @@ class Library:
 
     def step(self, handlers):
         rows = self.rows(
-            "select * from jobs where status='pending' order by rowid limit 1"
+            "select * from jobs where status='pending' and ready<=? order by priority desc,rowid limit 1",time.time()
         )
         if not rows:
             return False
@@ -427,8 +456,13 @@ class Library:
             self.change("update jobs set status='done',error='' where id=?", id)
             self.log(j["kind"] + " concluído · " + id)
         except InterruptedError:
-            self.change("update jobs set status='pending' where id=?", id)
+            self.change("update jobs set status=case when cancel then 'cancelled' else 'pending' end where id=?", id)
             self.log("Pausa segura · " + id)
+        except (TimeoutError,ConnectionError,subprocess.TimeoutExpired,PermissionError) as e:
+            count=j["retries"]
+            state="pending" if count<3 else "failed"
+            self.change("update jobs set status=case when cancel then 'cancelled' else ? end,retries=retries+1,ready=?,error=? where id=?",state,time.time()+10*2**count,str(e),id)
+            self.log(str(e),"warning")
         except Exception as e:
             self.change(
                 "update jobs set status='failed',error=? where id=?", str(e), id

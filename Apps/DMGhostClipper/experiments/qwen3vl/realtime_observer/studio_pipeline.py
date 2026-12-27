@@ -221,6 +221,7 @@ class Pipeline:
         ai = self.engines.providers(settings["IA"])
         self.engines.observe(l, asset, media, ai, self.stop)
 
+        l.checkpoint(asset)
         def read(k):
             return [
                 json.loads(r[0])
@@ -240,12 +241,14 @@ class Pipeline:
         if not picks:
             l.log("Sem sinais suficientes · " + media["path"], "warning")
         for i, pick in enumerate(picks):
+            l.checkpoint(asset)
             id = asset + "-" + str(i)
             l.put(id, asset, pick)
             caps = []
             if dna["subtitles"] and media["audio"]:
                 caps = ai.captions(Cut(media["path"], pick.end, pick.start))
             for format in ("9:16", "16:9"):
+                l.checkpoint(asset)
                 p = self.engines.edit(c, dna, media, pick, format, caps)
                 self.queue(asset, id, p)
 

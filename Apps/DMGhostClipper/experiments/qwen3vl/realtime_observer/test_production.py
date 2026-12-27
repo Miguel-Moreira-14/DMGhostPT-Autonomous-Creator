@@ -68,3 +68,42 @@ class Production(unittest.TestCase):
             self.assertEqual(len(inspect_media("x",p)["warnings"]),3)
             p.lines.return_value=[(1,3,"ola")]
             with self.assertRaises(ValueError):inspect_media("x",p)
+
+    def test_migration(self):
+        home=self.l.home/"old"
+        (home/"data").mkdir(parents=True)
+        db=sqlite3.connect(home/"data/library.db")
+        db.executescript("""pragma user_version=1;
+        create table jobs(id text primary key,kind text,arg text,status text,error text,checkpoint real);
+        insert into jobs values('j','analyse','1','running','',30);""")
+        db.close()
+        l=Library(home)
+        self.addCleanup(l.db.close)
+        l.recover()
+        self.assertEqual(tuple(l.rows("select status,checkpoint,priority from jobs")[0]),("pending",30,0))
+        self.assertEqual(len(list((home/"data").glob("pre-v2*.db"))),1)
+
+    def test_queue(self):
+        l=self.l
+        for i in ("a","b"):l.enqueue(i,"analyse",i)
+        l.prioritise("b")
+        def stop(i):
+            l.cancel(i)
+            l.checkpoint(i)
+        l.step({"analyse":stop})
+        self.assertEqual(l.rows("select status from jobs where id='b'")[0][0],"cancelled")
+        def fail(i):raise TimeoutError("timeout")
+        for _ in range(4):
+            self.assertTrue(l.step({"analyse":fail}))
+            self.assertFalse(l.step({"analyse":fail}))
+            l.change("update jobs set ready=0")
+        self.assertEqual(l.rows("select status from jobs where id='a'")[0][0],"failed")
+        self.assertTrue(l.retry("a"))
+        self.assertTrue(l.rows("select 1 from job_history where status='failed'"))
+
+    def test_space(self):
+        from unittest.mock import patch,Mock
+        self.l.enqueue("j","import",1)
+        with patch("studio_core.shutil.disk_usage",return_value=Mock(free=0)):
+            self.assertFalse(self.l.step({}))
+        self.assertEqual(self.l.rows("select status from jobs")[0][0],"pending")

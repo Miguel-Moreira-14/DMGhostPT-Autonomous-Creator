@@ -1,0 +1,80 @@
+name: Realtime Observer Tests
+
+on:
+  push:
+    branches:
+      - experiment/qwen3vl-poc
+      - feature/v6-kill-sequences
+      - install/clean-windows-setup
+    paths:
+      - "experiments/qwen3vl/realtime_observer/**"
+      - "experiments/qwen3vl/windows_ocr_worker.ps1"
+      - "backend/**"
+      - "scripts/evaluate_reference.py"
+      - "scripts/install-clean-windows.ps1"
+      - ".github/workflows/realtime-observer-tests.yml"
+  pull_request:
+    paths:
+      - "experiments/qwen3vl/realtime_observer/**"
+      - "experiments/qwen3vl/windows_ocr_worker.ps1"
+      - "backend/**"
+      - "scripts/evaluate_reference.py"
+      - "scripts/install-clean-windows.ps1"
+      - ".github/workflows/realtime-observer-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install isolated dependencies
+        run: python -m pip install -r experiments/qwen3vl/realtime_observer/requirements.txt
+      - name: Compile Python
+        run: python -m py_compile experiments/qwen3vl/realtime_observer/observer.py experiments/qwen3vl/realtime_observer/kill_sequences.py experiments/qwen3vl/realtime_observer/test_kill_sequences.py experiments/qwen3vl/realtime_observer/obs_ws.py experiments/qwen3vl/realtime_observer/dashboard.py experiments/qwen3vl/realtime_observer/auto_highlights.py experiments/qwen3vl/realtime_observer/match_lifecycle.py experiments/qwen3vl/realtime_observer/match_recording.py
+      - name: Parse PowerShell scripts
+        shell: pwsh
+        run: |
+          $files = @(
+            "experiments/qwen3vl/realtime_observer/install.ps1",
+            "experiments/qwen3vl/realtime_observer/configure.ps1",
+            "experiments/qwen3vl/realtime_observer/doctor.ps1",
+            "experiments/qwen3vl/realtime_observer/start.ps1",
+            "scripts/install-clean-windows.ps1",
+            "experiments/qwen3vl/windows_ocr_worker.ps1"
+          )
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file), [ref]$tokens, [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell parse failed: $file"
+            }
+            Write-Host "OK: $file"
+          }
+      - name: Unit tests
+        run: python -m unittest discover -s experiments/qwen3vl/realtime_observer -p "test_*.py" -v
+
+  backend-v6-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.lock.txt
+      - name: Run combat-event and V6 sequence tests
+        run: python -m pytest backend/tests/test_phase4.py -q

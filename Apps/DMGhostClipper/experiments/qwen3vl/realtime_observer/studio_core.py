@@ -1,0 +1,427 @@
+"""Versioned library, durable work queue and source discovery."""
+
+from pathlib import Path
+import sqlite3, json, hashlib, time, os, shutil, subprocess, uuid, math
+from dataclasses import dataclass, asdict
+from clip_render import probe, VIDEO, FLAGS
+
+DEFAULTS = {
+    "Configurações": dict(
+        recordings=str(Path.home() / "Videos"),
+        backtrack="",
+        archive_root="",
+        live_source="",
+        obs="ws://127.0.0.1:4455",
+        canvas=[1080, 1920],
+        free_gb=20,
+        stable_seconds=20,
+        duration=30,
+        limit=5,
+        fps=30,
+        resolution="1080p",
+        encoder="cpu",
+        budgets_gb=dict(recordings=250, exports=90, models=90, cache=40, data=10),
+    ),
+    "IA": dict(
+        worker_python="",
+        speech_dir="",
+        mask_model="",
+        ocr="en-US",
+        interval=1,
+        vision="",
+        multimodal="",
+        llm="",
+        backend="ollama",
+        speech="",
+        analyse_voice=False,
+        device="cpu",
+        cloud_text_url="",
+        allow_cloud_text=False,
+    ),
+    "Content DNA": dict(
+        brand="DMGhostPT",
+        font="Segoe UI",
+        color="Ciano",
+        animation="Subir",
+        logo="",
+        zoom=1.1,
+        look="Vivo",
+        transition="Dissolver",
+        music="",
+        sfx="",
+        intro="",
+        outro="",
+        voice="Português de Portugal · competitivo",
+        fill=False,
+        subtitles=True,
+        cover_time=0.5,
+    ),
+}
+
+
+@dataclass
+class Contract:
+    version = 1
+
+    def __post_init__(self):
+        for k, v in vars(self).items():
+            if (
+                v is None
+                or isinstance(v, float)
+                and not math.isfinite(v)
+                or k in ("at", "start", "end", "duration")
+                and v < 0
+            ):
+                raise ValueError(k)
+        if hasattr(self, "end") and self.end <= self.start:
+            raise ValueError("intervalo")
+        if hasattr(self, "confidence") and not 0 <= self.confidence <= 1:
+            raise ValueError("confiança")
+
+
+@dataclass
+class MediaAsset(Contract):
+    path: str
+    duration: float
+    width: int
+    height: int
+    audio: int
+    role: str = "game"
+    source: str = ""
+    clips: str = ""
+
+
+@dataclass
+class MatchSession(Contract):
+    start: float
+    end: float
+    complete: bool
+
+
+@dataclass
+class Observation(Contract):
+    at: float
+    text: str
+    motion: float
+    sound: float
+    focus: float
+
+
+@dataclass
+class CombatEvent(Contract):
+    at: float
+    kind: str
+    evidence: str
+    source: str
+    confidence: float
+
+
+@dataclass
+class HighlightCandidate(Contract):
+    start: float
+    end: float
+    score: float
+    reason: str
+    events: list
+
+
+@dataclass
+class EditProject(Contract):
+    path: str
+    candidate: str
+    format: str
+
+
+@dataclass
+class RenderJob(Contract):
+    project: str
+    target: str
+
+
+@dataclass
+class PublishedPackage(Contract):
+    path: str
+    platforms: list
+    metadata: dict
+    qc: dict
+    mode: str = "auto_prepare"
+
+
+def dump(v):
+    return json.dumps(v, ensure_ascii=False, allow_nan=False)
+
+
+def digest(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def run(*args, timeout=3600):
+    p = subprocess.run(
+        list(map(str, args)), capture_output=True, creationflags=FLAGS, timeout=timeout
+    )
+    if p.returncode:
+        raise RuntimeError(
+            p.stderr.decode(errors="replace")[-800:] or str(p.returncode)
+        )
+    return p.stdout
+
+
+def verify(path):
+    run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-xerror",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-i",
+        path,
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
+        "-f",
+        "null",
+        "-",
+        timeout=43200,
+    )
+
+
+def atomic(path, data):
+    tmp = path.with_suffix(".tmp-" + uuid.uuid4().hex)
+    tmp.write_text(data, "utf8")
+    tmp.replace(path)
+
+
+class Library:
+    def __init__(self, home):
+        self.home = Path(home).resolve()
+        for sub in ("exports", "models", "cache", "data", "projects"):
+            (self.home / sub).mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(self.home / "data/library.db", timeout=30)
+        self.db.row_factory = sqlite3.Row
+        if self.db.execute("pragma user_version").fetchone()[0] > 1:
+            raise RuntimeError("Esquema mais recente")
+        self.db.executescript("""
+        pragma journal_mode=WAL;
+        create table if not exists items(id text primary key,asset text,type text,v int,payload text,approved int default 0);
+        create index if not exists byasset on items(asset,type);
+        create table if not exists jobs(id text primary key,kind text,arg text,status text default 'pending',error text default '',checkpoint real default 0);
+        create table if not exists files(path text primary key,size int,mtime int,since real,asset text);
+        create table if not exists config(name text primary key,value text);
+        create table if not exists log(at real,level text,message text);
+        create table if not exists requests(token text primary key,at real,status text,path text);
+        create table if not exists reviews(source text primary key,payload text not null);
+        pragma user_version=1;""")
+
+    def rows(self, sql, *params):
+        return self.db.execute(sql, params).fetchall()
+
+    def change(self, sql, *params):
+        with self.db:
+            return self.db.execute(sql, params).rowcount
+
+    def log(self, msg, level="info"):
+        self.change("insert into log values(?,?,?)", time.time(), level, str(msg))
+
+    def settings(self):
+        c = {k: dict(v) for k, v in DEFAULTS.items()}
+        for k, v in self.rows("select * from config"):
+            c[k].update(json.loads(v))
+        return c
+
+    def configure(self, k, v):
+        if set(v) != set(DEFAULTS[k]) or any(
+            type(v[x]) != type(y)
+            and not (type(y) in (float, int) and type(v[x]) in (float, int))
+            for x, y in DEFAULTS[k].items()
+        ):
+            raise ValueError("Verifica os campos e tipos")
+        if k == "Configurações":
+            if v["archive_root"] and (
+                not Path(v["archive_root"]).is_absolute()
+                or Path(v["archive_root"]).parent == Path(v["archive_root"])
+            ):
+                raise ValueError("Seleciona uma pasta absoluta para o arquivo.")
+            if (
+                v["duration"] not in (15, 30, 60, 90)
+                or v["fps"] not in (24, 30, 60)
+                or type(v["limit"]) != int
+                or type(v["fps"]) != int
+                or len(v["canvas"]) != 2
+                or not all(type(x) == int and x > 0 for x in v["canvas"])
+                or v["limit"] < 1
+                or v["stable_seconds"] < 2
+                or v["free_gb"] < 0
+                or v["resolution"] not in ("720p", "1080p", "1440p", "4K")
+                or v["encoder"] not in ("cpu", "amf")
+            ):
+                raise ValueError("Perfil inválido")
+        if k == "Content DNA" and (
+            not 1 <= v["zoom"] <= 3
+            or not 0 <= v["cover_time"] <= 1
+            or not v["brand"].strip()
+        ):
+            raise ValueError("Verifica a marca, o zoom e a posição da capa")
+        if k == "IA" and (
+            not 0.25 <= v["interval"] <= 10
+            or v["backend"] not in ("ollama", "llama.cpp")
+            or v["device"] not in ("cpu", "gpu")
+        ):
+            raise ValueError("Modelo ou intervalo inválido")
+        self.change("insert or replace into config values(?,?)", k, dump(v))
+
+    def put(self, id, asset, obj):
+        self.change(
+            "insert or ignore into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+            id,
+            asset,
+            type(obj).__name__,
+            obj.version,
+            dump(asdict(obj)),
+        )
+
+    def get(self, id):
+        return json.loads(self.rows("select payload from items where id=?", id)[0][0])
+
+    def enqueue(self, id, kind, arg):
+        self.change(
+            "insert or ignore into jobs(id,kind,arg) values(?,?,?)", id, kind, dump(arg)
+        )
+
+    def recover(self):
+        self.change("update jobs set status='pending' where status='running'")
+
+    def backup(self):
+        tmp = self.home / "data" / (uuid.uuid4().hex + ".tmp")
+        dest = sqlite3.connect(tmp)
+        try:
+            self.db.backup(dest)
+        finally:
+            dest.close()
+        tmp.replace(self.home / "data/backup.db")
+
+    def scan(self, folder, delay, now=None, kind=None, backtracks_only=False):
+        now = now or time.time()
+        for p in Path(folder).iterdir():
+            if (
+                p.suffix.lower() not in VIDEO
+                or p.is_symlink()
+                or not p.is_file()
+                or self.home in p.resolve().parents
+            ):
+                continue
+            if backtracks_only:
+                from studio_archive import classify
+
+                if classify(p, None, self.settings()["Configurações"]) != "backtrack":
+                    continue
+            s = p.stat()
+            path = str(p.resolve())
+            row = self.rows("select * from files where path=?", path)
+            if not row or (row[0]["size"], row[0]["mtime"]) != (
+                s.st_size,
+                s.st_mtime_ns,
+            ):
+                self.change(
+                    "insert or replace into files values(?,?,?,?,NULL)",
+                    path,
+                    s.st_size,
+                    s.st_mtime_ns,
+                    now,
+                )
+            elif not row[0]["asset"] and now - row[0]["since"] >= delay:
+                self.enqueue(
+                    f"{path}:{s.st_mtime_ns}:{s.st_size}",
+                    "import",
+                    [path, s.st_mtime_ns, s.st_size, kind],
+                )
+
+    def ingest(self, arg):
+        path, mtime, size = arg[:3]
+        p = Path(path)
+
+        def unchanged():
+            s = p.stat()
+            if (s.st_mtime_ns, s.st_size) != (mtime, size):
+                raise ValueError("Gravação alterada durante leitura")
+
+        unchanged()
+        asset = digest(p)
+        w, h, d, a = probe(path)
+        if not math.isfinite(d) or d < 0.2:
+            raise ValueError("Duração inválida")
+        if not self.rows("select 1 from items where id=?", asset):
+            verify(path)
+        unchanged()
+        from studio_archive import locate, classify
+
+        c = self.settings()["Configurações"]
+        role = classify(p, arg[3] if len(arg) > 3 else None, c)
+        clips = ""
+        if c["archive_root"]:
+            role, clips = locate(p, c["archive_root"], role)
+        media = MediaAsset(path, d, w, h, a, role, path, clips)
+        self.put(asset, asset, media)
+        if not Path(self.get(asset)["path"]).exists():
+            self.change(
+                "update items set payload=? where id=?", dump(asdict(media)), asset
+            )
+        self.enqueue(asset, "analyse", asset)
+        self.change(
+            "update files set asset=? where path=? and mtime=?", asset, path, mtime
+        )
+        for token, at in self.rows(
+            "select token,at from requests where status in ('accepted','unknown','expired')"
+        ):
+            if token in p.stem and mtime / 1e9 >= at - 2:
+                self.change(
+                    "update requests set status='verified',path=? where token=?",
+                    path,
+                    token,
+                )
+        return asset
+
+    def step(self, handlers):
+        rows = self.rows(
+            "select * from jobs where status='pending' order by rowid limit 1"
+        )
+        if not rows:
+            return False
+        j = rows[0]
+        id = j["id"]
+        if (
+            shutil.disk_usage(self.home).free
+            < self.settings()["Configurações"]["free_gb"] * 1e9
+        ):
+            return False
+        if not self.change(
+            "update jobs set status='running' where id=? and status='pending'", id
+        ):
+            return False
+        try:
+            handlers[j["kind"]](json.loads(j["arg"]))
+            self.change("update jobs set status='done',error='' where id=?", id)
+            self.log(j["kind"] + " concluído · " + id)
+        except InterruptedError:
+            self.change("update jobs set status='pending' where id=?", id)
+            self.log("Pausa segura · " + id)
+        except Exception as e:
+            self.change(
+                "update jobs set status='failed',error=? where id=?", str(e), id
+            )
+            self.log(str(e), "error")
+        return True
+
+    def approve(self, id):
+        package = self.get(id)
+        if (
+            package.get("mode") != "auto_prepare"
+            or digest(package["path"]) != package["qc"]["sha256"]
+        ):
+            raise ValueError("Pacote inválido ou alterado")
+        self.change(
+            "update items set approved=1 where id=? and type='PublishedPackage'", id
+        )

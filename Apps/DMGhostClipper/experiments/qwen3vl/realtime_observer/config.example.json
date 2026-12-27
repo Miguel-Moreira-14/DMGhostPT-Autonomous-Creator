@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "obs": {
+    "url": "ws://127.0.0.1:4455",
+    "source_name": "ESCOLHER_NO_CONFIGURE"
+  },
+  "aitum": {
+    "canvas_width": 1080,
+    "canvas_height": 1920
+  },
+  "ollama": {
+    "url": "http://127.0.0.1:11434",
+    "model": "qwen3-vl:4b-instruct",
+    "timeout_seconds": 35
+  },
+  "capture": {
+    "interval_seconds": 0.5,
+    "image_width": 1600,
+    "image_height": 900,
+    "image_quality": 90
+  },
+  "analysis": {
+    "candidate_group_gap_seconds": 2.5,
+    "clip_quiet_seconds": 10,
+    "max_pending_qwen": 1,
+    "num_ctx": 4096,
+    "num_predict": 128,
+    "qwen_max_images": 1,
+    "qwen_image_max_width": 1280,
+    "qwen_image_max_height": 720,
+    "qwen_image_quality": 78
+  },
+  "storage": {
+    "directory": "%USERPROFILE%\\Videos\\DMGhostClipperObserver"
+  },
+  "recording": {
+    "directory": "",
+    "analysis_interval_seconds": 1,
+    "qwen_interval_seconds": 30,
+    "before_seconds": 8,
+    "after_seconds": 6,
+    "maximum_highlights": 30,
+    "file_wait_seconds": 30
+  }
+}

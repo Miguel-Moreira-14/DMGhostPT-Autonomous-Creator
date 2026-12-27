@@ -30,12 +30,19 @@ WEIGHTS = dict(
 
 
 class Providers:
-    def __init__(self, c):
-        self.c = c
+    def __init__(self, c, *, vision=None, language=None, speech=None, ocr=None):
+        self.c = dict(c)
+        self.vision = vision
+        self.language = language
+        self.speech = speech
+        self.ocr = ocr or WindowsOCR
 
     def ask(self, model, prompt, image=None):
         if not model or "cloud" in model.lower() or "/" in model:
             raise ValueError("Seleciona um modelo local")
+        adapter = self.vision if image else self.language
+        if adapter:
+            return adapter(model, prompt, image)
         encoded = base64.b64encode(image).decode() if image else ""
         with httpx.Client(trust_env=False, timeout=120) as client:
             if self.c["backend"] == "ollama":
@@ -72,6 +79,8 @@ class Providers:
             )
 
     def captions(self, cut):
+        if self.speech:
+            return self.speech(cut)
         model = self.c["speech"]
         if not model:
             return []
@@ -158,7 +167,7 @@ def sample(lib, asset, media, ai, stop=None):
     interval = ai.c["interval"]
     path = media["path"]
     start = lib.rows("select checkpoint from jobs where id=?", asset)[0][0]
-    worker = WindowsOCR(ai.c["ocr"]) if ai.c["ocr"] else None
+    worker = ai.ocr(ai.c["ocr"]) if ai.c["ocr"] else None
     prev = None
     last_model = -30
     try:

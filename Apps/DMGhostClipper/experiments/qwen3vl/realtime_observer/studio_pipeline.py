@@ -170,8 +170,22 @@ def metadata(kind, ai, dna, log):
     return out
 
 
+from typing import Callable
+
+@dataclass(frozen=True)
+class Engines:
+    providers: Callable = Providers
+    observe: Callable = sample
+    matches: Callable = sessions
+    select: Callable = direct
+    edit: Callable = timeline
+    renderer: Callable = Job
+    check: Callable = quality
+    prepare: Callable = metadata
+
 class Pipeline:
-    def __init__(self, l, stop=None):
+    def __init__(self, l, stop=None, engines=None):
+        self.engines = engines or Engines()
         self.stop = stop
         self.l = l
         self.handlers = {
@@ -188,8 +202,8 @@ class Pipeline:
         dna = settings["Content DNA"]
         if digest(media["path"]) != asset:
             raise ValueError("Fonte alterada")
-        ai = Providers(settings["IA"])
-        sample(l, asset, media, ai, self.stop)
+        ai = self.engines.providers(settings["IA"])
+        self.engines.observe(l, asset, media, ai, self.stop)
 
         def read(k):
             return [
@@ -201,10 +215,10 @@ class Pipeline:
                 )
             ]
 
-        matches = list(sessions(read("Observation"), media["duration"]))
+        matches = list(self.engines.matches(read("Observation"), media["duration"]))
         for i, m in enumerate(matches):
             l.put(asset + ":m" + str(i), asset, m)
-        picks = direct(
+        picks = self.engines.select(
             read("CombatEvent"), media["duration"], c["duration"], c["limit"], matches
         )
         if not picks:
@@ -216,7 +230,7 @@ class Pipeline:
             if dna["subtitles"] and media["audio"]:
                 caps = ai.captions(Cut(media["path"], pick.end, pick.start))
             for format in ("9:16", "16:9"):
-                p = timeline(c, dna, media, pick, format, caps)
+                p = self.engines.edit(c, dna, media, pick, format, caps)
                 self.queue(asset, id, p)
 
     def queue(self, asset, candidate, p):
@@ -250,7 +264,7 @@ class Pipeline:
         dna = settings["Content DNA"]
         path = folder / "video.mp4"
         if not path.exists():
-            job = Job()
+            job = self.engines.renderer()
             job.amf = settings["Configurações"]["encoder"] == "amf"
             tmp = folder / (uuid.uuid4().hex + ".mp4")
             try:
@@ -259,11 +273,11 @@ class Pipeline:
                 if not job.amf:
                     raise
                 l.log("AMF → CPU · " + str(exc), "warning")
-                Job().render(p, tmp)
-            qc = quality(tmp, p)
+                self.engines.renderer().render(p, tmp)
+            qc = self.engines.check(tmp, p)
             tmp.rename(path)
         else:
-            qc = quality(path, p)
+            qc = self.engines.check(path, p)
         if p.srt():
             atomic(folder / "captions.srt", p.srt())
             if settings["IA"]["llm"]:
@@ -271,7 +285,7 @@ class Pipeline:
                     try:
                         atomic(
                             folder / f"captions.{lang}.srt",
-                            translated_srt(p, Providers(settings["IA"]), lang),
+                            translated_srt(p, self.engines.providers(settings["IA"]), lang),
                         )
                     except Exception as exc:
                         l.log("Legendas " + lang + " · " + str(exc), "warning")
@@ -296,7 +310,7 @@ class Pipeline:
         )
         with Image.open(cover) as im:
             im.verify()
-        social = metadata(kind, Providers(settings["IA"]), dna, l.log)
+        social = self.engines.prepare(kind, self.engines.providers(settings["IA"]), dna, l.log)
         platforms = {"9:16": ["TikTok", "YouTube Shorts"], "16:9": ["Twitch"]}.get(
             p.format, ["Manual"]
         )

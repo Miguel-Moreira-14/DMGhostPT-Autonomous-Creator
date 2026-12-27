@@ -289,6 +289,9 @@ class App(tk.Tk):
         bar.pack(fill="x", pady=10)
         if name in DEFAULTS:
             button(bar, "Guardar", self.save, True)
+            if name=="IA":
+                from studio_ai import availability
+                button(bar,"Testar serviços locais",lambda:messagebox.showinfo("Serviços locais","\n".join(f"{k} · {v}" for k,v in availability().items())))
             if name == "Configurações":
                 button(bar, "Pasta OBS", lambda: self.folder("recordings"))
                 button(bar, "Pasta Aitum", lambda: self.folder("backtrack"))
@@ -318,6 +321,9 @@ class App(tk.Tk):
         if name in PAGES:
             button(bar, "Abrir no editor", self.editor)
             button(bar, "Abrir pasta", self.reveal)
+        if name=="Eventos detetados":
+            for title,state in [("Confirmar","accepted"),("Rejeitar","rejected")]:
+                button(bar,title,lambda s=state:(self.lib.review_event(self.selected(),s),self.refresh()))
         if name == "Publicação":
             button(bar, "Aprovar pacote", self.approve, True)
         if name == "Fila de processamento":
@@ -406,7 +412,8 @@ class App(tk.Tk):
                 if a == "PublishedPackage":
                     a = "Aprovado" if r["approved"] else "Em revisão"
                 summary = (
-                    obj.get("reason")
+                    (obj["kind"]+" · "+obj.get("review","pending") if "evidence" in obj else "")
+                    or obj.get("reason")
                     or obj.get("kind")
                     or Path(obj.get("path", "")).name
                     or dump(obj)
@@ -475,7 +482,7 @@ class App(tk.Tk):
         item = self.snapshot[id][3]
         if id.endswith(":package"):
             item = self.lib.get(id.split(":")[0])
-        if "reason" in item:
+        if "events" in item:
             for r in self.lib.rows(
                 "select payload from items where asset=? and type='EditProject'",
                 item["asset"],
@@ -562,7 +569,8 @@ class App(tk.Tk):
             resolution=["720p", "1080p", "1440p", "4K"],
             encoder=["cpu", "amf"],
             device=["cpu", "gpu"],
-            backend=["ollama", "llama.cpp"],
+            backend=["ollama", "llama.cpp","lmstudio"],
+            vision_backend=["default","ollama","llama.cpp","lmstudio"],
             font=list(layers.FONTS),
             color=list(layers.TINTS),
             animation=layers.ANIMATIONS,
@@ -592,7 +600,7 @@ class App(tk.Tk):
             vision="Visão",
             multimodal="Multimodal",
             llm="Modelo de texto",
-            backend="Motor local",
+            backend="Motor local", vision_backend="Motor visual", weights="Pesos (JSON)",dedup_seconds="Deduplicação (s)",memory_mb="Modelo Ollama (MiB, 0 livre)",context="Contexto Ollama",timeout="Tempo HTTP (s)",fallback="Permitir alternativa",
             speech="Transcrição",
             analyse_voice="Analisar reações",
             device="Dispositivo",

@@ -28,6 +28,13 @@ DEFAULTS = {
         mask_model="",
         ocr="en-US",
         interval=1,
+        weights={},
+        dedup_seconds=3,
+        context=4096,
+        timeout=120,
+        memory_mb=0,
+        fallback=True,
+        vision_backend="default",
         vision="",
         multimodal="",
         llm="",
@@ -114,6 +121,11 @@ class CombatEvent(Contract):
     evidence: str
     source: str
     confidence: float
+    model: str = "Creator HUD"
+    model_version: str = "2"
+    reason: str = "Regra heurística de HUD"
+    review: str = "pending"
+    version = 2
 
 
 @dataclass
@@ -267,7 +279,13 @@ class Library:
             raise ValueError("Verifica a marca, o zoom e a posição da capa")
         if k == "IA" and (
             not 0.25 <= v["interval"] <= 10
-            or v["backend"] not in ("ollama", "llama.cpp")
+            or v["backend"] not in ("ollama", "llama.cpp","lmstudio")
+            or v["vision_backend"] not in ("default","ollama","llama.cpp","lmstudio")
+            or not 1<=v["timeout"]<=1800
+            or not 0<=v["dedup_seconds"]<=60
+            or type(v["context"])!=int or not 256<=v["context"]<=131072
+            or type(v["memory_mb"])!=int or v["memory_mb"]<0
+            or any(type(n)!=int or not 0<=n<=1000 for n in v["weights"].values())
             or v["device"] not in ("cpu", "gpu")
         ):
             raise ValueError("Modelo ou intervalo inválido")
@@ -414,6 +432,11 @@ class Library:
             )
             self.log(str(e), "error")
         return True
+
+    def review_event(self,id,state):
+        if state not in ("accepted","rejected","pending"):
+            raise ValueError(state)
+        self.change("update items set payload=json_set(payload,'$.review',?) where id=? and type='CombatEvent'",state,id)
 
     def approve(self, id):
         package = self.get(id)

@@ -33,3 +33,28 @@ class Production(unittest.TestCase):
             self.assertEqual(r["events"]["action"]["fn"],1)
             x["end"]=12
             with self.assertRaises(ValueError):compare(ref,engine,data)
+
+    def test_detector(self):
+        from studio_ai import signals
+        for s in ["MISSION VICTORY","SCOREBOARD DOUBLE KILL","MEDAL TRIPLE KILL","ENEMY DOWNED"]:
+            self.assertFalse(signals(Observation(0,s,0,0,50)))
+        for s in ["VICTORY","DOUBLE KILL","TRIPLE KILL","QUAD KILL","SQUAD WIPED","ELIMINATION"]:
+            self.assertTrue(signals(Observation(0,s,0,0,50)))
+        self.l.put("e","a",CombatEvent(2,"action","{}","audio",.3))
+        self.assertEqual(direct([self.l.get("e")],10,15,1,weights={"action":80})[0].score,83)
+        self.l.review_event("e","rejected")
+        self.assertFalse(direct([self.l.get("e")],10,15,1))
+
+    def test_local(self):
+        from unittest.mock import patch
+        from studio_ai import availability
+        with patch("studio_ai.httpx.get",side_effect=TimeoutError):
+            self.assertEqual(availability()["ollama"],"indisponível")
+        with patch("studio_ai.httpx.Client") as m:
+            client=m.return_value.__enter__.return_value
+            ai=Providers(dict(self.c,backend="lmstudio",vision_backend="ollama",memory_mb=1))
+            with self.assertRaises(ValueError):ai.ask("x","",b"a")
+            client.post.assert_not_called()
+            ai.c["memory_mb"]=0
+            ai.ask("x","hi")
+            self.assertIn(":1234/",client.post.call_args.args[0])

@@ -219,7 +219,7 @@ class Pipeline:
         for i, m in enumerate(matches):
             l.put(asset + ":m" + str(i), asset, m)
         picks = self.engines.select(
-            read("CombatEvent"), media["duration"], c["duration"], c["limit"], matches
+            read("CombatEvent"), media["duration"], c["duration"], c["limit"], matches,settings["IA"]["weights"],settings["IA"]["dedup_seconds"]
         )
         if not picks:
             l.log("Sem sinais suficientes · " + media["path"], "warning")
@@ -270,7 +270,7 @@ class Pipeline:
             try:
                 job.render(p, tmp)
             except Exception as exc:
-                if not job.amf:
+                if not job.amf or not settings["IA"]["fallback"]:
                     raise
                 l.log("AMF → CPU · " + str(exc), "warning")
                 self.engines.renderer().render(p, tmp)

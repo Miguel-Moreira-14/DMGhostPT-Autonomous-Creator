@@ -29,6 +29,20 @@ WEIGHTS = dict(
 )
 
 
+def availability():
+    states={}
+    for name,port,path in [("ollama",11434,"api/tags"),("llama.cpp",8080,"v1/models"),("lmstudio",1234,"v1/models")]:
+        try:
+            result=httpx.get(f"http://127.0.0.1:{port}/{path}",timeout=1,trust_env=False).raise_for_status().json()
+            models=result["models" if name=="ollama" else "data"]
+            states[name]="disponível · "+str(len(models))+" modelos"
+        except Exception:
+            states[name]="indisponível"
+    for name,exe in [("whisper.cpp","whisper-cli"),("FFmpeg","ffmpeg")]:
+        states[name]="por testar" if shutil.which(exe) else "indisponível"
+    states["OCR / AMF"]="por testar"
+    return states
+
 class Providers:
     def __init__(self, c, *, vision=None, language=None, speech=None, ocr=None):
         self.c = dict(c)
@@ -44,9 +58,15 @@ class Providers:
         if adapter:
             return adapter(model, prompt, image)
         encoded = base64.b64encode(image).decode() if image else ""
-        with httpx.Client(trust_env=False, timeout=120) as client:
-            if self.c["backend"] == "ollama":
-                opts = {"temperature": 0, "num_predict": 120}
+        backend=self.c.get("vision_backend","default") if image else "default"
+        if backend=="default":backend=self.c["backend"]
+        with httpx.Client(trust_env=False, timeout=self.c.get("timeout",120)) as client:
+            if backend == "ollama":
+                if self.c.get("memory_mb"):
+                    tags=client.get("http://127.0.0.1:11434/api/tags").raise_for_status().json()["models"]
+                    size=next((x["size"] for x in tags if x["name"] in (model,model+":latest")),None)
+                    if not size or size>self.c["memory_mb"]*1048576:raise ValueError("Modelo ausente ou acima do orçamento")
+                opts = {"temperature": 0, "num_predict": 120,"num_ctx":self.c.get("context",4096)}
                 if self.c["device"] == "cpu":
                     opts["num_gpu"] = 0
                 body = dict(
@@ -59,6 +79,8 @@ class Providers:
                     .raise_for_status()
                     .json()["response"]
                 )
+            if self.c.get("memory_mb"):raise ValueError("Limite de modelo apenas disponível no Ollama")
+            port=1234 if backend=="lmstudio" else 8080
             content = [dict(type="text", text=prompt)]
             if image:
                 content.append(
@@ -73,7 +95,7 @@ class Providers:
                 max_tokens=120,
             )
             return (
-                client.post("http://127.0.0.1:8080/v1/chat/completions", json=body)
+                client.post(f"http://127.0.0.1:{port}/v1/chat/completions", json=body)
                 .raise_for_status()
                 .json()["choices"][0]["message"]["content"]
             )
@@ -147,8 +169,12 @@ class Providers:
             )
 
 
+def blocked(text):
+    return is_menu_or_map_screen(text) or bool(re.search(
+        r"\b(scoreboard|classifica[çc][ãa]o|mission|miss[ãa]o|medals?|medalhas?|objectives?|objetivos?)\b",text,re.I))
+
 def signals(o):
-    if is_menu_or_map_screen(o.text):
+    if blocked(o.text):
         return []
     names = set(detect_hud_signals(o.text)) & WEIGHTS.keys()
     for pat, name in [
@@ -281,20 +307,22 @@ def sample(lib, asset, media, ai, stop=None):
                             if (
                                 result in WEIGHTS
                                 and not names
-                                and not is_menu_or_map_screen(text)
+                                and not blocked(text)
+                                and not re.search(r"enemy down|inimigo abatido",text,re.I)
                             ):
                                 lib.put(
                                     id + ":model",
                                     asset,
                                     CombatEvent(
-                                        t, result, dump(asdict(o)), model, 0.55
+                                        t, result, dump(asdict(o)), model, 0.55,model,"unknown","Classificação visual sem confirmação OCR"
                                     ),
                                 )
                         except Exception as e:
+                            if not ai.c.get("fallback",True):raise
                             lib.log("Modelo local · " + str(e), "warning")
                             ai.c["multimodal"] = ai.c["vision"] = ""
                     if names or (
-                        motion > 22 and sound > 0.09 and not is_menu_or_map_screen(text)
+                        motion > 22 and sound > 0.09 and not blocked(text)
                     ):
                         lib.put(
                             id + ":event",
@@ -309,6 +337,7 @@ def sample(lib, asset, media, ai, stop=None):
                                     else "movimento + áudio"
                                 ),
                                 0.76 if names else 0.35,
+                                reason="HUD · "+names[0] if names else "Movimento > 22 e amplitude RMS > 0,09",
                             ),
                         )
             if media["audio"] and ai.c["speech"] and ai.c.get("analyse_voice"):
@@ -339,7 +368,7 @@ def voice_events(asset, lib, ai, path, start, span):
         else:
             continue
         event = CombatEvent(
-            a, kind, dump(dict(text=text, end=b, focus=50)), ai.c["speech"], 0.45
+            a, kind, dump(dict(text=text, end=b, focus=50)), ai.c["speech"], 0.45,ai.c["speech"],"unknown","Expressão na transcrição"
         )
         lib.put(f"{asset}:{a}:voice", asset, event)
 
@@ -358,11 +387,13 @@ def sessions(observations, duration):
         yield MatchSession(start, duration, False)
 
 
-def direct(events, duration, length, limit, matches=()):
+def direct(events, duration, length, limit, matches=(),weights=None,dedup_seconds=3):
+    rank={**WEIGHTS,**(weights or {})}
+    events=[e for e in events if e.get("review")!="rejected"]
     clean = []
     last = {}
-    for e in sorted(events, key=lambda e: (e["at"], -WEIGHTS[e["kind"]])):
-        if e["at"] - last.get(e["kind"], -99) > 3:
+    for e in sorted(events, key=lambda e: (e["at"], -rank[e["kind"]])):
+        if e["at"] - last.get(e["kind"], -99) > dedup_seconds:
             clean.append(e)
         last[e["kind"]] = e["at"]
     ranked = []
@@ -377,7 +408,7 @@ def direct(events, duration, length, limit, matches=()):
         end = min(hi, start + length)
         group = [x for x in clean if start <= x["at"] < end and abs(t - x["at"]) <= 10]
         score = (
-            WEIGHTS[e["kind"]]
+            rank[e["kind"]]
             + min(30, 8 * (len(group) - 1))
             + round(10 * e["confidence"])
         )

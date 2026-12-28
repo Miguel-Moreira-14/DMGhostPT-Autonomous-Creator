@@ -252,3 +252,81 @@ class Production(unittest.TestCase):
         self.assertNotEqual(profile, l.profile("y"))
         self.assertNotIn("example.invalid", dump(profile))
         self.assertFalse(profile["IA"]["allow_cloud_text"])
+
+    def test_trial(self):
+        from studio_trial import prepare, analyse, evaluate
+        from test_studio_media import fixture
+
+        root = self.l.home
+        src = fixture(root)
+        folder = root / "trial"
+        prepare(src, folder)
+        with self.assertRaises(FileExistsError):
+            prepare(src, folder)
+        report = analyse(src, folder)
+        self.assertEqual(len(report["exports"]), 2)
+        self.assertEqual(analyse(src, folder)["exports"], report["exports"])
+        with self.assertRaises(ValueError):
+            evaluate(folder)
+        path = folder / "marcas.csv"
+        header = path.read_text("utf-8-sig")
+        path.write_text(header + "00:03,0;double_kill;0\n00:05;victory;1\n", "utf8")
+        scores = evaluate(folder)
+        self.assertEqual(scores["events"]["victory"]["tp"], 1)
+        self.assertEqual(scores["highlights"]["tp"], 1)
+        path.write_text(header + "00:70;action;0\n", "utf8")
+        with self.assertRaises(ValueError):
+            evaluate(folder)
+
+    def test_vision_guard(self):
+        from studio_ai import visual_review
+        from unittest.mock import patch
+
+        event = asdict(
+            CombatEvent(
+                1, "victory", "{}", "vision", 0.55, review=visual_review("victory")
+            )
+        )
+        self.assertFalse(direct([event], 10, 15, 1))
+        event["review"] = "accepted"
+        self.assertTrue(direct([event], 10, 15, 1))
+        self.assertEqual(visual_review("funny"), "pending")
+        with patch("studio_ai.httpx.Client") as m:
+            client = m.return_value.__enter__.return_value
+            entry = dict(name="model", digest="id", remote_host="remote")
+            client.get.return_value.raise_for_status.return_value.json.return_value = (
+                dict(models=[entry])
+            )
+            ai = Providers(self.c)
+            with self.assertRaises(ValueError):
+                ai.ask("model", "x", b"data")
+            client.post.assert_not_called()
+            del entry["remote_host"]
+            ai.ask("model", "x", b"data")
+            self.assertEqual(ai.versions["model"], "id")
+
+    def test_assisted(self):
+        from unittest.mock import patch
+        from studio_trial import guided
+        from test_studio_media import fixture
+
+        root = self.l.home
+        src = fixture(root)
+        csv = root / "test.csv"
+        csv.write_text("tempo;tipo;destaque\n00:05;victory;1\n", "utf8")
+        with patch(
+            "tkinter.filedialog.askopenfilename", side_effect=[str(src), str(csv)]
+        ), patch("tkinter.messagebox.askokcancel", return_value=True), patch(
+            "tkinter.messagebox.showinfo"
+        ), patch(
+            "os.startfile"
+        ) as open_file, patch(
+            "studio_trial.analyse", return_value=dict(candidates=1, exports=[1, 2])
+        ), patch(
+            "studio_trial.evaluate",
+            return_value=dict(highlights=dict(tp=1, fn=0, fp=0)),
+        ):
+            guided(root / "trials")
+            html = open_file.call_args_list[0].args[0].read_text("utf8")
+            self.assertIn('value="victory"', html)
+            self.assertNotIn("__EVENTS__", html)

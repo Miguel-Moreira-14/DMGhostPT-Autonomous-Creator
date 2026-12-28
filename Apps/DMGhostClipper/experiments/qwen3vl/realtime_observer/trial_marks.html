@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="pt-PT"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'; base-uri 'none'">
+<title>DMGhostPT · Marcar uma partida</title>
+<style>
+*{box-sizing:border-box}body{background:#0b131e;color:#eef6ff;font:16px/1.5 system-ui;margin:auto;max-width:1350px;padding:3vw}h1{font-size:clamp(22px,3vw,34px);margin:0}small,time{color:#55dfcc;font-weight:700;letter-spacing:1px}p{color:#b4c5d8}main{display:grid;grid-template-columns:2fr 1fr;gap:24px}video{display:block;width:100%;background:#000;aspect-ratio:16/9;margin-bottom:12px}aside{background:#121f30;border-radius:12px;padding:18px}button,select,input::file-selector-button{background:#243852;color:#fff;padding:11px 15px;border:none;border-radius:7px;cursor:pointer;font:inherit;margin:4px}button:hover,button:focus{outline:2px solid #78eece}.primary{background:#65ebd1;color:#102537;font-weight:700}li{margin:6px 0}ol{max-height:42vh;overflow:auto;padding-left:28px}label{display:block;margin:10px 0}button:disabled{opacity:.5}#msg{color:#ffd697}@media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<small>DMGHOSTPT &nbsp; / &nbsp; ENSAIO LOCAL</small>
+<h1>Marcar uma partida</h1>
+<p>Escolhe o original terminado. Marca cada evento uma vez e assinala os momentos que merecem um clip. O vídeo fica neste dispositivo.</p>
+<main><section><input type="file" id="file" accept="video/*,.mkv"><video controls id="player"></video>
+<button id="prev">− 1 s</button><button id="next">+ 1 s</button> <time id="clock">0.000 s</time>
+<label>Evento <select id="kind">__EVENTS__</select></label>
+<label><input type="checkbox" id="pick"> Quero este momento num clip</label>
+<button class="primary" id="mark">Marcar agora (M)</button>
+<p id="msg" role="status"></p></section>
+<aside><small id="count">0 MARCAS</small><ol id="list"></ol>
+<button id="save" class="primary">Guardar marcas.csv</button>
+<p>Guarda o CSV na pasta deste ensaio. Se o navegador o guardar em Transferências, seleciona-o no passo de medição. Guarda antes de fechar esta página.</p></aside></main>
+<script>
+const el=id=>document.getElementById(id), v=el('player'), rows=[];
+let dirty=false;
+el('file').onchange=e=>{
+ const file=e.target.files[0]; if(!file)return;
+ if(rows.length){el('msg').textContent='Guarda as marcas e reabre a página para mudar de gravação.';return}
+ if(v.src)URL.revokeObjectURL(v.src);
+ v.src=URL.createObjectURL(file);el('msg').textContent='';
+};
+v.onerror=()=>el('msg').textContent='Formato não suportado. Usa um leitor local e preenche o CSV com os tempos em segundos.';
+v.ontimeupdate=()=>el('clock').textContent=v.currentTime.toFixed(3)+' s';
+el('prev').onclick=()=>v.currentTime=Math.max(0,v.currentTime-1);
+el('next').onclick=()=>v.currentTime+=1;
+function draw(){
+ dirty=true;el('count').textContent=rows.length+' MARCAS';el('list').replaceChildren();
+ rows.sort((a,b)=>a.t-b.t).forEach((r,i)=>{
+ const li=document.createElement('li'),jump=document.createElement('button'),remove=document.createElement('button');
+ jump.textContent=r.t+' s · '+r.k+(r.pick?' ★':'');jump.onclick=()=>{v.pause();v.currentTime=+r.t};
+ remove.textContent='×';remove.title='Remover';remove.onclick=()=>{rows.splice(i,1);draw()};
+ li.append(jump,remove);el('list').append(li)
+ });
+}
+el('mark').onclick=()=>{
+ if(!v.readyState||v.ended||v.error)return;
+ const t=v.currentTime.toFixed(3),k=el('kind').value,pick=+el('pick').checked;
+ if(rows.some(r=>r.t===t&&r.k===k))return;
+ rows.push({t,k,pick});draw();el('pick').checked=false;el('msg').textContent='Marca registada em '+t+' s';
+};
+document.onkeydown=e=>{if(e.key.toLowerCase()==='m'&&!e.repeat&&e.target.tagName!=='SELECT')el('mark').click()};
+el('save').onclick=()=>{
+ const csv='tempo;tipo;destaque\r\n'+rows.map(r=>[r.t,r.k,r.pick].join(';')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv'}));a.download='marcas.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);dirty=false;
+};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+</script></html>

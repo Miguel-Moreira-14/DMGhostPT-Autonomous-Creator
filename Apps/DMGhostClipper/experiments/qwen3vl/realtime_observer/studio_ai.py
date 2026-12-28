@@ -460,7 +460,7 @@ def sessions(observations, duration):
         yield MatchSession(start, duration, False)
 
 
-def direct(events, duration, length, limit, matches=(), weights=None, dedup_seconds=3):
+def deduplicate(events, weights=None, dedup_seconds=3):
     rank = {**WEIGHTS, **(weights or {})}
     events = [e for e in events if e.get("review") not in ("rejected", "unconfirmed")]
     clean = []
@@ -469,6 +469,12 @@ def direct(events, duration, length, limit, matches=(), weights=None, dedup_seco
         if e["at"] - last.get(e["kind"], -99) > dedup_seconds:
             clean.append(e)
         last[e["kind"]] = e["at"]
+    return clean
+
+
+def direct(events, duration, length, limit, matches=(), weights=None, dedup_seconds=3):
+    rank = {**WEIGHTS, **(weights or {})}
+    clean = deduplicate(events, weights, dedup_seconds)
     ranked = []
     for e in clean:
         t = e["at"]

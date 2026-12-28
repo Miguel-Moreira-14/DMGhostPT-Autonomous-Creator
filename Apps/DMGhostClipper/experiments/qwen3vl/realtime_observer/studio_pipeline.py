@@ -382,14 +382,18 @@ class Pipeline:
             job.amf = settings["Configurações"]["encoder"] == "amf"
             tmp = folder / (uuid.uuid4().hex + ".mp4")
             try:
-                job.render(p, tmp)
-            except Exception as exc:
-                if not job.amf or not settings["IA"]["fallback"]:
-                    raise
-                l.log("AMF → CPU · " + str(exc), "warning")
-                self.engines.renderer().render(p, tmp)
-            qc = self.engines.check(tmp, p)
-            tmp.rename(path)
+                try:
+                    job.render(p, tmp)
+                except Exception as exc:
+                    if not job.amf or not settings["IA"]["fallback"]:
+                        raise
+                    l.log("AMF → CPU · " + str(exc), "warning")
+                    tmp.unlink(missing_ok=True)
+                    self.engines.renderer().render(p, tmp)
+                qc = self.engines.check(tmp, p)
+                tmp.rename(path)
+            finally:
+                tmp.unlink(missing_ok=True)
         else:
             qc = self.engines.check(path, p)
         if p.srt():

@@ -3,7 +3,7 @@
 import argparse, csv, json, math, time
 from pathlib import Path
 from studio_core import Library, atomic, digest, dump, probe
-from studio_ai import WEIGHTS
+from studio_ai import WEIGHTS, deduplicate
 from studio_pipeline import Pipeline
 from studio_bench import compare, creator_results
 
@@ -191,6 +191,11 @@ def evaluate(folder, empty=False, csv_path=None):
     ref = annotation(csv_path or folder / "marcas.csv", meta, empty)
     data = creator_results(folder / "teste/data/library.db", ref["sha256"])
     scores = compare(ref, "creator", data)
+    scores["events_raw"] = scores["events"]
+    clean = deduplicate(data["events"])
+    scores["events"] = compare(ref, "creator", dict(data, events=clean))["events"]
+    scores["dedup_seconds"] = 3
+    scores["timeline"] = [dict(at=e["at"], kind=e["kind"]) for e in clean]
     atomic(folder / "referencia.json", dump(ref))
     atomic(folder / "metricas.json", dump(scores))
     return scores

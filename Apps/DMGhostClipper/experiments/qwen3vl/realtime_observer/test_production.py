@@ -219,10 +219,16 @@ class Production(unittest.TestCase):
         arg = dict(project="key", target=str(l.home / "exports"))
         l.enqueue("key", "render", arg)
         renderer = Mock()
-        renderer.return_value.render.side_effect = RuntimeError("encoder")
+
+        def fail(project, tmp):
+            tmp.write_bytes(b"partial")
+            raise RuntimeError("encoder")
+
+        renderer.return_value.render.side_effect = fail
         with patch.object(Project, "load", return_value=Mock()):
             l.step(Pipeline(l, engines=Engines(renderer=renderer)).handlers)
         self.assertEqual(l.rows("select error from jobs")[0][0], "encoder")
+        self.assertFalse(list((l.home / "exports").glob("*.mp4")))
         self.assertEqual(digest(path), asset)
         self.assertFalse(l.rows("select 1 from items where type='PublishedPackage'"))
 
@@ -273,6 +279,8 @@ class Production(unittest.TestCase):
         path.write_text(header + "00:03,0;double_kill;0\n00:05;victory;1\n", "utf8")
         scores = evaluate(folder)
         self.assertEqual(scores["events"]["victory"]["tp"], 1)
+        self.assertEqual(scores["events"]["double_kill"]["fp"], 0)
+        self.assertEqual(scores["events_raw"]["double_kill"]["fp"], 1)
         self.assertEqual(scores["highlights"]["tp"], 1)
         path.write_text(header + "00:70;action;0\n", "utf8")
         with self.assertRaises(ValueError):

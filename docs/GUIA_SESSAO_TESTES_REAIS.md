@@ -82,7 +82,20 @@ Regras:
 - Não marcar como evento confirmado texto ambíguo, placares ou mensagens de missão. Registar dúvidas à parte.
 - Guardar o JSON junto dos resultados, fora da pasta de originais.
 
-## 5. Execução dos motores
+## 5. Comparadores e limites da sessão
+
+Nesta sessão executar apenas o Creator. Clipper e Auto Video Editor são os primeiros comparadores de deteção. Usar apenas resultados já disponíveis do mesmo original. Se faltarem, assinalar a comparação como pendente. Não instalar nem incorporar motores externos. As instruções de execução externa abaixo ficam reservadas para uma fase posterior autorizada.
+
+### Fichas visuais separadas
+
+| Projeto | Instante no original | Evidência a rever | Resultado inicial |
+|---|---|---|---|
+| OpenClipper | A preencher | Enquadramento da ação, HUD, facecam e legibilidade das legendas | Por avaliar |
+| VideoHighlighter | A preencher | Correspondência entre imagem e justificação, continuidade antes e depois do momento | Por avaliar |
+
+Registar exemplos e falhas em cada ficha. Excluir estas observações das métricas de deteção.
+
+### Protocolo futuro de execução
 
 Executar cada motor numa pasta isolada, com o mesmo original em modo de leitura e configuração registada. Desativar transferências automáticas de modelos e qualquer acesso cloud não autorizado. Não instalar motores nem pesos nesta sessão sem decisão explícita.
 

@@ -81,13 +81,22 @@ O projeto tem um guia AMD próprio para DirectML em Windows. O documento classif
 
 É um candidato técnico interessante para composição de eventos e explicabilidade, mas só deve ser testado como aplicação independente. Não copiar módulos AGPL nem expor o Creator a serviços de rede desta aplicação. Antes de um teste AMD, verificar versões de Python, torch-directml, operadores, dispositivo escolhido e resultado do diagnóstico; não presumir que a RX 9070 XT já está suportada.
 
-## Ordem recomendada para avaliação
+## Prioridades acordadas
 
-1. Clipper Quick Scan e AI Director, em CLI sem biblioteca, para avaliar cobertura e custo de gameplay.
-2. Auto Video Editor, para avaliar reação vocal, WER e continuidade dos cortes.
-3. OpenClipper, para avaliar reframing, legendas e DirectML em isolamento.
-4. Cutpoint lite/CPU, se a execução com Python 3.13 separado for aceitável.
-5. VideoHighlighter DirectML, apenas após diagnóstico no ambiente Python dedicado e revisão da via AGPL/comercial.
-6. Wabcut e Lumen como aplicações de edição externa e ensaios de interoperabilidade/controlo de agente, não como motores de deteção a integrar.
+O Creator continua a ser a referência. Nesta fase, a avaliação externa limita-se à documentação e a resultados já disponíveis. Não instalar, executar ou incorporar os quatro candidatos.
+
+### Primeira comparação de deteção
+
+1. Clipper para cobertura de momentos de jogo e custo de análise.
+2. Auto Video Editor para momentos associados à fala, reações e continuidade dos cortes.
+
+Comparar os intervalos selecionados com os mesmos destaques anotados. Só medir precisão de eliminações quando existirem eventos com classe e tempo. Registar WER separadamente quando houver transcrição manual.
+
+### Avaliações visuais independentes
+
+- OpenClipper — verificar se o reenquadramento mantém a ação, a facecam e o HUD visíveis e se as legendas tapam informação importante.
+- VideoHighlighter — verificar que elementos visuais sustentam cada momento, se a sequência conserva o contexto e se a justificação corresponde às imagens. Manter a revisão de licença e a validação DirectML pendentes.
+
+Usar uma ficha por projeto, sem misturar apreciações visuais com a classificação de deteção. Cutpoint, Wabcut e Lumen ficam fora desta ronda.
 
 A comparação de resultados requer sempre o mesmo original, hash SHA-256, referência manual feita antes de ver previsões, configuração/modelo/dispositivo registados e revisão visual/áudio dos exports. Não escolher um vencedor com base em demos, features anunciadas ou um único VOD.

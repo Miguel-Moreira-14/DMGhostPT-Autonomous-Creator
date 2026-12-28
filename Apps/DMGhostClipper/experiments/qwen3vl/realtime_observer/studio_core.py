@@ -47,8 +47,8 @@ DEFAULTS = {
     ),
     "Content DNA": dict(
         brand="DMGhostPT",
-        hashtags=["#Warzone","#DMGhostPT","#Gaming"],
-        languages=["en","pt-PT"],
+        hashtags=["#Warzone", "#DMGhostPT", "#Gaming"],
+        languages=["en", "pt-PT"],
         style="auto",
         font="Segoe UI",
         color="Ciano",
@@ -145,9 +145,9 @@ class EditProject(Contract):
     path: str
     candidate: str
     format: str
-    sha256: str=""
-    dna: dict=field(default_factory=dict)
-    version=2
+    sha256: str = ""
+    dna: dict = field(default_factory=dict)
+    version = 2
 
 
 @dataclass
@@ -220,13 +220,17 @@ class Library:
             (self.home / sub).mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.home / "data/library.db", timeout=30)
         self.db.row_factory = sqlite3.Row
-        schema=self.db.execute("pragma user_version").fetchone()[0]
-        if schema>2:
+        schema = self.db.execute("pragma user_version").fetchone()[0]
+        if schema > 2:
             raise RuntimeError("Esquema mais recente")
-        if schema==1:
-            dest=sqlite3.connect(self.home/"data"/("pre-v2-"+uuid.uuid4().hex+".db"))
-            try:self.db.backup(dest)
-            finally:dest.close()
+        if schema == 1:
+            dest = sqlite3.connect(
+                self.home / "data" / ("pre-v2-" + uuid.uuid4().hex + ".db")
+            )
+            try:
+                self.db.backup(dest)
+            finally:
+                dest.close()
         self.db.executescript("""
         pragma journal_mode=WAL;
         create table if not exists items(id text primary key,asset text,type text,v int,payload text,approved int default 0);
@@ -238,15 +242,24 @@ class Library:
         create table if not exists requests(token text primary key,at real,status text,path text);
         create table if not exists reviews(source text primary key,payload text not null);
         """)
-        if schema<2:
+        if schema < 2:
             with self.db:
                 self.db.execute("begin immediate")
-                if self.db.execute("pragma user_version").fetchone()[0]<2:
-                    for col in ("priority integer default 0","retries integer default 0","ready real default 0","cancel integer default 0"):
-                        self.db.execute("alter table jobs add column "+col)
-                    self.db.execute("create table job_history(job text, at real, status text, checkpoint real, error text)")
+                if self.db.execute("pragma user_version").fetchone()[0] < 2:
+                    for col in (
+                        "priority integer default 0",
+                        "retries integer default 0",
+                        "ready real default 0",
+                        "cancel integer default 0",
+                    ):
+                        self.db.execute("alter table jobs add column " + col)
+                    self.db.execute(
+                        "create table job_history(job text, at real, status text, checkpoint real, error text)"
+                    )
                     self.db.execute("create index job_trace on job_history(job)")
-                    self.db.execute("create trigger job_state after update of status on jobs begin insert into job_history values(new.id,unixepoch(),new.status,new.checkpoint,new.error); end")
+                    self.db.execute(
+                        "create trigger job_state after update of status on jobs begin insert into job_history values(new.id,unixepoch(),new.status,new.checkpoint,new.error); end"
+                    )
                     self.db.execute("pragma user_version=2")
 
     def rows(self, sql, *params):
@@ -296,20 +309,29 @@ class Library:
             not 1 <= v["zoom"] <= 3
             or not 0 <= v["cover_time"] <= 1
             or not v["brand"].strip()
-            or v["languages"] not in (["en","pt-PT"],["pt-PT","en"])
+            or v["languages"] not in (["en", "pt-PT"], ["pt-PT", "en"])
             or not v["style"].strip()
-            or not v["hashtags"] or any(not isinstance(x,str) or not x.startswith("#") or len(x)<2 or not x[1:].isalnum() for x in v["hashtags"])
+            or not v["hashtags"]
+            or any(
+                not isinstance(x, str)
+                or not x.startswith("#")
+                or len(x) < 2
+                or not x[1:].isalnum()
+                for x in v["hashtags"]
+            )
         ):
             raise ValueError("Verifica a marca, o zoom e a posição da capa")
         if k == "IA" and (
             not 0.25 <= v["interval"] <= 10
-            or v["backend"] not in ("ollama", "llama.cpp","lmstudio")
-            or v["vision_backend"] not in ("default","ollama","llama.cpp","lmstudio")
-            or not 1<=v["timeout"]<=1800
-            or not 0<=v["dedup_seconds"]<=60
-            or type(v["context"])!=int or not 256<=v["context"]<=131072
-            or type(v["memory_mb"])!=int or v["memory_mb"]<0
-            or any(type(n)!=int or not 0<=n<=1000 for n in v["weights"].values())
+            or v["backend"] not in ("ollama", "llama.cpp", "lmstudio")
+            or v["vision_backend"] not in ("default", "ollama", "llama.cpp", "lmstudio")
+            or not 1 <= v["timeout"] <= 1800
+            or not 0 <= v["dedup_seconds"] <= 60
+            or type(v["context"]) != int
+            or not 256 <= v["context"] <= 131072
+            or type(v["memory_mb"]) != int
+            or v["memory_mb"] < 0
+            or any(type(n) != int or not 0 <= n <= 1000 for n in v["weights"].values())
             or v["device"] not in ("cpu", "gpu")
         ):
             raise ValueError("Modelo ou intervalo inválido")
@@ -334,20 +356,30 @@ class Library:
         )
 
     def recover(self):
-        self.change("update jobs set status=case when cancel then 'cancelled' else 'pending' end where status='running'")
+        self.change(
+            "update jobs set status=case when cancel then 'cancelled' else 'pending' end where status='running'"
+        )
 
-    def cancel(self,id):
-        return self.change("""update jobs set cancel=1,status=case when status='pending' then 'cancelled' else status end
-            where id=? and (status='pending' or (status='running' and kind='analyse'))""",id)
+    def cancel(self, id):
+        return self.change(
+            """update jobs set cancel=1,status=case when status='pending' then 'cancelled' else status end
+            where id=? and (status='pending' or (status='running' and kind='analyse'))""",
+            id,
+        )
 
-    def retry(self,id):
-        return self.change("update jobs set status='pending',cancel=0,ready=0,retries=0,error='' where id=? and status in ('failed','cancelled')",id)
+    def retry(self, id):
+        return self.change(
+            "update jobs set status='pending',cancel=0,ready=0,retries=0,error='' where id=? and status in ('failed','cancelled')",
+            id,
+        )
 
-    def prioritise(self,id):
-        return self.change("update jobs set priority=priority+1 where id=? and status='pending'",id)
+    def prioritise(self, id):
+        return self.change(
+            "update jobs set priority=priority+1 where id=? and status='pending'", id
+        )
 
-    def checkpoint(self,id):
-        if self.rows("select 1 from jobs where id=? and cancel=1",id):
+    def checkpoint(self, id):
+        if self.rows("select 1 from jobs where id=? and cancel=1", id):
             raise InterruptedError()
 
     def backup(self):
@@ -442,7 +474,8 @@ class Library:
 
     def step(self, handlers):
         rows = self.rows(
-            "select * from jobs where status='pending' and ready<=? order by priority desc,rowid limit 1",time.time()
+            "select * from jobs where status='pending' and ready<=? order by priority desc,rowid limit 1",
+            time.time(),
         )
         if not rows:
             return False
@@ -462,13 +495,27 @@ class Library:
             self.change("update jobs set status='done',error='' where id=?", id)
             self.log(j["kind"] + " concluído · " + id)
         except InterruptedError:
-            self.change("update jobs set status=case when cancel then 'cancelled' else 'pending' end where id=?", id)
+            self.change(
+                "update jobs set status=case when cancel then 'cancelled' else 'pending' end where id=?",
+                id,
+            )
             self.log("Pausa segura · " + id)
-        except (TimeoutError,ConnectionError,subprocess.TimeoutExpired,PermissionError) as e:
-            count=j["retries"]
-            state="pending" if count<3 else "failed"
-            self.change("update jobs set status=case when cancel then 'cancelled' else ? end,retries=retries+1,ready=?,error=? where id=?",state,time.time()+10*2**count,str(e),id)
-            self.log(str(e),"warning")
+        except (
+            TimeoutError,
+            ConnectionError,
+            subprocess.TimeoutExpired,
+            PermissionError,
+        ) as e:
+            count = j["retries"]
+            state = "pending" if count < 3 else "failed"
+            self.change(
+                "update jobs set status=case when cancel then 'cancelled' else ? end,retries=retries+1,ready=?,error=? where id=?",
+                state,
+                time.time() + 10 * 2**count,
+                str(e),
+                id,
+            )
+            self.log(str(e), "warning")
         except Exception as e:
             self.change(
                 "update jobs set status='failed',error=? where id=?", str(e), id
@@ -476,22 +523,27 @@ class Library:
             self.log(str(e), "error")
         return True
 
-    def review_event(self,id,state):
-        if state not in ("accepted","rejected","pending"):
+    def review_event(self, id, state):
+        if state not in ("accepted", "rejected", "pending"):
             raise ValueError(state)
-        self.change("update items set payload=json_set(payload,'$.review',?) where id=? and type='CombatEvent'",state,id)
+        self.change(
+            "update items set payload=json_set(payload,'$.review',?) where id=? and type='CombatEvent'",
+            state,
+            id,
+        )
 
     def approve(self, id):
         package = self.get(id)
-        folder=Path(package["path"]).parent
-        files=package["qc"].get("files",{})
+        folder = Path(package["path"]).parent
+        files = package["qc"].get("files", {})
         if (
-            not files or "cover.jpg" not in files
-            or (folder/"package.json").read_bytes()!=dump(package).encode()
-            or set(files)!={"cover.jpg",*(x.name for x in folder.glob("captions*.srt"))}
-            or any(digest(folder/name)!=value for name,value in files.items())
-            or
-            package.get("mode") != "auto_prepare"
+            not files
+            or "cover.jpg" not in files
+            or (folder / "package.json").read_bytes() != dump(package).encode()
+            or set(files)
+            != {"cover.jpg", *(x.name for x in folder.glob("captions*.srt"))}
+            or any(digest(folder / name) != value for name, value in files.items())
+            or package.get("mode") != "auto_prepare"
             or digest(package["path"]) != package["qc"]["sha256"]
         ):
             raise ValueError("Pacote inválido ou alterado")

@@ -36,21 +36,59 @@ def duration(p):
     return list(fx.starts(p.cuts))[-1] + p.cuts[-1].duration
 
 
-def inspect_media(path,p):
-    warnings=[]
-    frames=run("ffmpeg","-v","error","-nostdin","-i",path,"-vf",f"fps={5/duration(p):.9f},scale=64:36,format=gray","-frames:v",5,"-f","rawvideo","-")
-    size=64*36
-    samples=[frames[i:i+size] for i in range(0,len(frames),size)]
-    if not samples or len(samples[-1])!=size:raise ValueError("Amostra de vídeo incompleta")
-    levels=[round(sum(x)/size,1) for x in samples]
-    if min(levels)<6:warnings.append("Fotograma muito escuro")
-    if len(set(samples))==1:warnings.append("Imagem potencialmente imóvel")
-    audio=run("ffmpeg","-v","error","-nostdin","-i",path,"-vn","-t","120","-ac","1","-ar","8000","-f","s16le","-")
-    if not audio:raise ValueError("Áudio vazio")
-    if not any(audio):warnings.append("Silêncio digital")
-    for a,b,_ in p.lines():
-        if not 0<=a<b<=duration(p)+.001:raise ValueError("Legenda fora da timeline")
-    return dict(luma=levels,warnings=warnings)
+def inspect_media(path, p):
+    warnings = []
+    frames = run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-i",
+        path,
+        "-vf",
+        f"fps={5/duration(p):.9f},scale=64:36,format=gray",
+        "-frames:v",
+        5,
+        "-f",
+        "rawvideo",
+        "-",
+    )
+    size = 64 * 36
+    samples = [frames[i : i + size] for i in range(0, len(frames), size)]
+    if not samples or len(samples[-1]) != size:
+        raise ValueError("Amostra de vídeo incompleta")
+    levels = [round(sum(x) / size, 1) for x in samples]
+    if min(levels) < 6:
+        warnings.append("Fotograma muito escuro")
+    if len(set(samples)) == 1:
+        warnings.append("Imagem potencialmente imóvel")
+    audio = run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-i",
+        path,
+        "-vn",
+        "-t",
+        "120",
+        "-ac",
+        "1",
+        "-ar",
+        "8000",
+        "-f",
+        "s16le",
+        "-",
+    )
+    if not audio:
+        raise ValueError("Áudio vazio")
+    if not any(audio):
+        warnings.append("Silêncio digital")
+    for a, b, _ in p.lines():
+        if not 0 <= a < b <= duration(p) + 0.001:
+            raise ValueError("Legenda fora da timeline")
+    return dict(luma=levels, warnings=warnings)
+
 
 def quality(path, p):
     verify(path)
@@ -75,7 +113,13 @@ def quality(path, p):
     ):
         raise ValueError(f"QC · {w}×{h}, {fps} fps, {d}s, desvio {sync}s")
     return dict(
-        width=w, height=h, fps=fps, duration=d, av_delta=sync, sha256=digest(path),**inspect_media(path,p)
+        width=w,
+        height=h,
+        fps=fps,
+        duration=d,
+        av_delta=sync,
+        sha256=digest(path),
+        **inspect_media(path, p),
     )
 
 
@@ -181,12 +225,13 @@ def metadata(kind, ai, dna, log):
                 if lang == "en"
                 else "Como jogarias este momento?"
             ),
-            hashtags=dna.get("hashtags",["#Warzone","#DMGhostPT","#Gaming"]),
+            hashtags=dna.get("hashtags", ["#Warzone", "#DMGhostPT", "#Gaming"]),
         )
     return out
 
 
 from typing import Callable
+
 
 @dataclass(frozen=True)
 class Engines:
@@ -198,6 +243,7 @@ class Engines:
     renderer: Callable = Job
     check: Callable = quality
     prepare: Callable = metadata
+
 
 class Pipeline:
     def __init__(self, l, stop=None, engines=None):
@@ -222,6 +268,7 @@ class Pipeline:
         self.engines.observe(l, asset, media, ai, self.stop)
 
         l.checkpoint(asset)
+
         def read(k):
             return [
                 json.loads(r[0])
@@ -236,7 +283,13 @@ class Pipeline:
         for i, m in enumerate(matches):
             l.put(asset + ":m" + str(i), asset, m)
         picks = self.engines.select(
-            read("CombatEvent"), media["duration"], c["duration"], c["limit"], matches,settings["IA"]["weights"],settings["IA"]["dedup_seconds"]
+            read("CombatEvent"),
+            media["duration"],
+            c["duration"],
+            c["limit"],
+            matches,
+            settings["IA"]["weights"],
+            settings["IA"]["dedup_seconds"],
         )
         if not picks:
             l.log("Sem sinais suficientes · " + media["path"], "warning")
@@ -255,14 +308,18 @@ class Pipeline:
     def queue(self, asset, candidate, p):
         p.validate()
         data = p.dumps()
-        dna=self.l.settings()["Content DNA"]
-        key = hashlib.sha256((asset + candidate + data+dump(dna)).encode()).hexdigest()[:26]
+        dna = self.l.settings()["Content DNA"]
+        key = hashlib.sha256(
+            (asset + candidate + data + dump(dna)).encode()
+        ).hexdigest()[:26]
         path = self.l.home / "projects" / (key + ".dmgclip")
         if not path.exists():
             atomic(path, data)
-        if path.read_text("utf8")!=data:
+        if path.read_text("utf8") != data:
             raise ValueError("Versão alterada. Guarda como novo projeto.")
-        self.l.put(key, asset, EditProject(str(path), candidate, p.format,digest(path),dna))
+        self.l.put(
+            key, asset, EditProject(str(path), candidate, p.format, digest(path), dna)
+        )
         clips = self.l.get(asset).get("clips")
         target = Path(clips) / key if clips else self.l.home / "exports" / key
         self.l.enqueue(key, "render", asdict(RenderJob(key, str(target))))
@@ -270,7 +327,10 @@ class Pipeline:
     def render(self, arg):
         l = self.l
         key = arg["project"]
-        if l.rows("select 1 from items where id=? and type='PublishedPackage'",key+":package"):
+        if l.rows(
+            "select 1 from items where id=? and type='PublishedPackage'",
+            key + ":package",
+        ):
             return
         folder = Path(arg["target"])
         folder.mkdir(exist_ok=True, parents=True)
@@ -280,7 +340,7 @@ class Pipeline:
         ):
             raise OSError("Reserva de espaço atingida no disco de exportação.")
         project = l.get(key)
-        if project.get("sha256") and digest(project["path"])!=project["sha256"]:
+        if project.get("sha256") and digest(project["path"]) != project["sha256"]:
             raise ValueError("Projeto alterado depois de entrar na fila")
         p = Project.load(project["path"])
         asset = l.rows("select asset from items where id=?", key)[0][0]
@@ -307,11 +367,13 @@ class Pipeline:
         if p.srt():
             atomic(folder / "captions.srt", p.srt())
             if settings["IA"]["llm"]:
-                for lang in dna.get("languages",["pt-PT","en"]):
+                for lang in dna.get("languages", ["pt-PT", "en"]):
                     try:
                         atomic(
                             folder / f"captions.{lang}.srt",
-                            translated_srt(p, self.engines.providers(settings["IA"]), lang),
+                            translated_srt(
+                                p, self.engines.providers(settings["IA"]), lang
+                            ),
                         )
                     except Exception as exc:
                         l.log("Legendas " + lang + " · " + str(exc), "warning")
@@ -336,7 +398,9 @@ class Pipeline:
         )
         with Image.open(cover) as im:
             im.verify()
-        social = self.engines.prepare(kind, self.engines.providers(settings["IA"]), dna, l.log)
+        social = self.engines.prepare(
+            kind, self.engines.providers(settings["IA"]), dna, l.log
+        )
         platforms = {"9:16": ["TikTok", "YouTube Shorts"], "16:9": ["Twitch"]}.get(
             p.format, ["Manual"]
         )
@@ -349,10 +413,20 @@ class Pipeline:
             "action": "casual",
             "edit": "casual",
         }.get(kind, "competitivo")
-        social["style"] = style if dna.get("style","auto")=="auto" else dna["style"]
-        social["languages"]=dna.get("languages",["en","pt-PT"])
-        social["variants"]={name:dict(format=p.format,video=path.name,cover=cover.name,language=social["languages"][0]) for name in platforms}
-        qc["files"]={x.name:digest(x) for x in [cover,*folder.glob("captions*.srt")]}
+        social["style"] = style if dna.get("style", "auto") == "auto" else dna["style"]
+        social["languages"] = dna.get("languages", ["en", "pt-PT"])
+        social["variants"] = {
+            name: dict(
+                format=p.format,
+                video=path.name,
+                cover=cover.name,
+                language=social["languages"][0],
+            )
+            for name in platforms
+        }
+        qc["files"] = {
+            x.name: digest(x) for x in [cover, *folder.glob("captions*.srt")]
+        }
         social["source"] = dict(
             asset=asset, project=key, candidate=project["candidate"]
         )

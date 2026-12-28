@@ -289,9 +289,17 @@ class App(tk.Tk):
         bar.pack(fill="x", pady=10)
         if name in DEFAULTS:
             button(bar, "Guardar", self.save, True)
-            if name=="IA":
+            if name == "IA":
                 from studio_ai import availability
-                button(bar,"Testar serviços locais",lambda:messagebox.showinfo("Serviços locais","\n".join(f"{k} · {v}" for k,v in availability().items())))
+
+                button(
+                    bar,
+                    "Testar serviços locais",
+                    lambda: messagebox.showinfo(
+                        "Serviços locais",
+                        "\n".join(f"{k} · {v}" for k, v in availability().items()),
+                    ),
+                )
             if name == "Configurações":
                 button(bar, "Pasta OBS", lambda: self.folder("recordings"))
                 button(bar, "Pasta Aitum", lambda: self.folder("backtrack"))
@@ -321,15 +329,26 @@ class App(tk.Tk):
         if name in PAGES:
             button(bar, "Abrir no editor", self.editor)
             button(bar, "Abrir pasta", self.reveal)
-        if name=="Eventos detetados":
-            for title,state in [("Confirmar","accepted"),("Rejeitar","rejected")]:
-                button(bar,title,lambda s=state:(self.lib.review_event(self.selected(),s),self.refresh()))
+        if name == "Eventos detetados":
+            for title, state in [("Confirmar", "accepted"), ("Rejeitar", "rejected")]:
+                button(
+                    bar,
+                    title,
+                    lambda s=state: (
+                        self.lib.review_event(self.selected(), s),
+                        self.refresh(),
+                    ),
+                )
         if name == "Publicação":
             button(bar, "Aprovar pacote", self.approve, True)
         if name == "Fila de processamento":
             button(bar, "Retomar", self.retry, True)
-            button(bar,"Priorizar",lambda:(self.lib.prioritise(self.selected()),self.refresh()))
-            button(bar,"Cancelar",self.cancel_job)
+            button(
+                bar,
+                "Priorizar",
+                lambda: (self.lib.prioritise(self.selected()), self.refresh()),
+            )
+            button(bar, "Cancelar", self.cancel_job)
         if name == "Diagnóstico e logs":
             button(bar, "Testar OBS e Aitum", lambda: self.commands.put("diagnose"))
             button(bar, "Backup", self.backup)
@@ -414,7 +433,11 @@ class App(tk.Tk):
                 if a == "PublishedPackage":
                     a = "Aprovado" if r["approved"] else "Em revisão"
                 summary = (
-                    (obj["kind"]+" · "+obj.get("review","pending") if "evidence" in obj else "")
+                    (
+                        obj["kind"] + " · " + obj.get("review", "pending")
+                        if "evidence" in obj
+                        else ""
+                    )
                     or obj.get("reason")
                     or obj.get("kind")
                     or Path(obj.get("path", "")).name
@@ -434,7 +457,16 @@ class App(tk.Tk):
                     r["status"],
                     r["kind"],
                     r["error"] or f'{r["checkpoint"]:.1f}s · {r["id"]}',
-                    dict(r,history=[dict(x) for x in l.rows("select * from job_history where job=? order by rowid desc limit 10",r["id"])]),
+                    dict(
+                        r,
+                        history=[
+                            dict(x)
+                            for x in l.rows(
+                                "select * from job_history where job=? order by rowid desc limit 10",
+                                r["id"],
+                            )
+                        ],
+                    ),
                 )
         else:
             for r in l.rows("select * from requests order by at desc limit 10"):
@@ -530,7 +562,11 @@ class App(tk.Tk):
     def approve(self):
         id = self.selected()
         if messagebox.askyesno(
-            TITLE, "\n".join(self.lib.get(id)["qc"].get("warnings",[])+["Aprovar este pacote para publicação manual? Não será enviado."])
+            TITLE,
+            "\n".join(
+                self.lib.get(id)["qc"].get("warnings", [])
+                + ["Aprovar este pacote para publicação manual? Não será enviado."]
+            ),
         ):
             self.lib.approve(id)
             self.refresh()
@@ -541,7 +577,9 @@ class App(tk.Tk):
 
     def cancel_job(self):
         if not self.lib.cancel(self.selected()):
-            raise ValueError("Só é possível cancelar trabalhos pendentes ou análises em curso.")
+            raise ValueError(
+                "Só é possível cancelar trabalhos pendentes ou análises em curso."
+            )
         self.refresh()
 
     def import_media(self):
@@ -573,8 +611,8 @@ class App(tk.Tk):
             resolution=["720p", "1080p", "1440p", "4K"],
             encoder=["cpu", "amf"],
             device=["cpu", "gpu"],
-            backend=["ollama", "llama.cpp","lmstudio"],
-            vision_backend=["default","ollama","llama.cpp","lmstudio"],
+            backend=["ollama", "llama.cpp", "lmstudio"],
+            vision_backend=["default", "ollama", "llama.cpp", "lmstudio"],
             font=list(layers.FONTS),
             color=list(layers.TINTS),
             animation=layers.ANIMATIONS,
@@ -604,8 +642,17 @@ class App(tk.Tk):
             vision="Visão",
             multimodal="Multimodal",
             llm="Modelo de texto",
-            languages="Ordem dos idiomas",style="Estilo editorial",hashtags="Hashtags (JSON)",
-            backend="Motor local", vision_backend="Motor visual", weights="Pesos (JSON)",dedup_seconds="Deduplicação (s)",memory_mb="Modelo Ollama (MiB, 0 livre)",context="Contexto Ollama",timeout="Tempo HTTP (s)",fallback="Permitir alternativa",
+            languages="Ordem dos idiomas",
+            style="Estilo editorial",
+            hashtags="Hashtags (JSON)",
+            backend="Motor local",
+            vision_backend="Motor visual",
+            weights="Pesos (JSON)",
+            dedup_seconds="Deduplicação (s)",
+            memory_mb="Modelo Ollama (MiB, 0 livre)",
+            context="Contexto Ollama",
+            timeout="Tempo HTTP (s)",
+            fallback="Permitir alternativa",
             speech="Transcrição",
             analyse_voice="Analisar reações",
             device="Dispositivo",

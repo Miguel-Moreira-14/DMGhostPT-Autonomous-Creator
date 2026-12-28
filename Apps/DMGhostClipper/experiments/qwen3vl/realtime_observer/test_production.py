@@ -107,3 +107,19 @@ class Production(unittest.TestCase):
         with patch("studio_core.shutil.disk_usage",return_value=Mock(free=0)):
             self.assertFalse(self.l.step({}))
         self.assertEqual(self.l.rows("select status from jobs")[0][0],"pending")
+
+    def test_package(self):
+        folder=self.l.home
+        cover=folder/"cover.jpg"
+        video=folder/"video.mp4"
+        for x in (cover,video):x.write_bytes(b"fixture")
+        qc=dict(sha256=digest(video),files={cover.name:digest(cover)})
+        pkg=PublishedPackage(str(video),["TikTok"],{},qc)
+        self.l.put("p","a",pkg)
+        atomic(folder/"package.json",dump(asdict(pkg)))
+        cover.write_bytes(b"tampered")
+        with self.assertRaises(ValueError):self.l.approve("p")
+        cover.write_bytes(b"fixture")
+        atomic(folder/"package.json","{}")
+        with self.assertRaises(ValueError):self.l.approve("p")
+        self.assertFalse(self.l.rows("select 1 from items where approved=1"))

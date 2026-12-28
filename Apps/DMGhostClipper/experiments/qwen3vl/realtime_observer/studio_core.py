@@ -47,6 +47,9 @@ DEFAULTS = {
     ),
     "Content DNA": dict(
         brand="DMGhostPT",
+        hashtags=["#Warzone","#DMGhostPT","#Gaming"],
+        languages=["en","pt-PT"],
+        style="auto",
         font="Segoe UI",
         color="Ciano",
         animation="Subir",
@@ -293,6 +296,9 @@ class Library:
             not 1 <= v["zoom"] <= 3
             or not 0 <= v["cover_time"] <= 1
             or not v["brand"].strip()
+            or v["languages"] not in (["en","pt-PT"],["pt-PT","en"])
+            or not v["style"].strip()
+            or not v["hashtags"] or any(not isinstance(x,str) or not x.startswith("#") or len(x)<2 or not x[1:].isalnum() for x in v["hashtags"])
         ):
             raise ValueError("Verifica a marca, o zoom e a posição da capa")
         if k == "IA" and (
@@ -477,7 +483,14 @@ class Library:
 
     def approve(self, id):
         package = self.get(id)
+        folder=Path(package["path"]).parent
+        files=package["qc"].get("files",{})
         if (
+            not files or "cover.jpg" not in files
+            or (folder/"package.json").read_bytes()!=dump(package).encode()
+            or set(files)!={"cover.jpg",*(x.name for x in folder.glob("captions*.srt"))}
+            or any(digest(folder/name)!=value for name,value in files.items())
+            or
             package.get("mode") != "auto_prepare"
             or digest(package["path"]) != package["qc"]["sha256"]
         ):

@@ -181,7 +181,7 @@ def metadata(kind, ai, dna, log):
                 if lang == "en"
                 else "Como jogarias este momento?"
             ),
-            hashtags=["#Warzone", "#DMGhostPT", "#Gaming"],
+            hashtags=dna.get("hashtags",["#Warzone","#DMGhostPT","#Gaming"]),
         )
     return out
 
@@ -270,6 +270,8 @@ class Pipeline:
     def render(self, arg):
         l = self.l
         key = arg["project"]
+        if l.rows("select 1 from items where id=? and type='PublishedPackage'",key+":package"):
+            return
         folder = Path(arg["target"])
         folder.mkdir(exist_ok=True, parents=True)
         if (
@@ -305,7 +307,7 @@ class Pipeline:
         if p.srt():
             atomic(folder / "captions.srt", p.srt())
             if settings["IA"]["llm"]:
-                for lang in ("pt-PT", "en"):
+                for lang in dna.get("languages",["pt-PT","en"]):
                     try:
                         atomic(
                             folder / f"captions.{lang}.srt",
@@ -347,7 +349,10 @@ class Pipeline:
             "action": "casual",
             "edit": "casual",
         }.get(kind, "competitivo")
-        social["style"] = style
+        social["style"] = style if dna.get("style","auto")=="auto" else dna["style"]
+        social["languages"]=dna.get("languages",["en","pt-PT"])
+        social["variants"]={name:dict(format=p.format,video=path.name,cover=cover.name,language=social["languages"][0]) for name in platforms}
+        qc["files"]={x.name:digest(x) for x in [cover,*folder.glob("captions*.srt")]}
         social["source"] = dict(
             asset=asset, project=key, candidate=project["candidate"]
         )

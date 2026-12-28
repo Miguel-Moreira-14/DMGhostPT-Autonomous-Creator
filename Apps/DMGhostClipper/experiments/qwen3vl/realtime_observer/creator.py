@@ -530,7 +530,7 @@ class App(tk.Tk):
     def approve(self):
         id = self.selected()
         if messagebox.askyesno(
-            TITLE, "Aprovar este pacote para publicação manual? Não será enviado."
+            TITLE, "\n".join(self.lib.get(id)["qc"].get("warnings",[])+["Aprovar este pacote para publicação manual? Não será enviado."])
         ):
             self.lib.approve(id)
             self.refresh()
@@ -604,6 +604,7 @@ class App(tk.Tk):
             vision="Visão",
             multimodal="Multimodal",
             llm="Modelo de texto",
+            languages="Ordem dos idiomas",style="Estilo editorial",hashtags="Hashtags (JSON)",
             backend="Motor local", vision_backend="Motor visual", weights="Pesos (JSON)",dedup_seconds="Deduplicação (s)",memory_mb="Modelo Ollama (MiB, 0 livre)",context="Contexto Ollama",timeout="Tempo HTTP (s)",fallback="Permitir alternativa",
             speech="Transcrição",
             analyse_voice="Analisar reações",

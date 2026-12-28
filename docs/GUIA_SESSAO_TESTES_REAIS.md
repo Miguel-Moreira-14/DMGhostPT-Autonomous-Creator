@@ -1,6 +1,27 @@
 # Guia da sessão de validação com VODs reais
 
-Este guia prepara a próxima sessão de testes com gravações reais de Warzone. Não altera a instalação, não inicia gravações OBS/Aitum, não publica conteúdo e não autoriza qualquer motor externo a aceder à biblioteca. Executar tudo numa cópia de trabalho.
+Este guia prepara a próxima sessão de testes com gravações reais de Warzone. Não altera a instalação, não inicia gravações OBS/Aitum, não publica conteúdo e não autoriza qualquer motor externo a aceder à biblioteca. Usar uma pasta isolada para os resultados.
+
+## Ensaio assistido do Creator
+
+1. Terminar uma gravação curta, de preferência MP4, com pelo menos um aviso inequívoco e um contraexemplo. Evitar conversas privadas. Não usar uma gravação ainda aberta pelo OBS.
+2. Na pasta do Observer, executar `python studio_trial.py assistido`. Selecionar o vídeo original. Cada sessão cria uma pasta com data e hora em `D:\CreatorEnsaios`. Reservar mais de 20 GB livres. O script não comanda o OBS nem altera a instalação diária.
+3. Na página local, selecionar o mesmo vídeo, escolher a classe e clicar em **Marcar agora** quando o aviso surgir. Assinalar **Quero este momento num clip** apenas para destaques editoriais. Em sequências, evitar marcar duas vezes a mesma notificação. Guardar o CSV antes de fechar. A página não faz pedidos de rede.
+4. Voltar à janela do ensaio, confirmar e selecionar o CSV acabado de guardar. Se o navegador não descodificar o vídeo, usar o leitor local e preencher marcas.csv com tempo, tipo e 0 ou 1 separados por ponto e vírgula. Exemplo `01:12,5;double_kill;1`. Não confundir o CSV vazio inicial com o ficheiro guardado pelo navegador.
+5. O ensaio usa OCR Windows, movimento e áudio, sem modelos opcionais, seguido de AMF obrigatório, 1080p e alvo de 30 segundos. A duração pode ser inferior numa partida curta. Ver os projetos em teste/projects e os pacotes em teste/exports. Não existe aprovação automática.
+6. Verificar resultado.json, referencia.json e metricas.json. O campo events agrupa avisos da mesma classe com intervalo até três segundos. events_raw conserva as deteções por amostra. A tolerância de correspondência é de um segundo. O CSV e a base de dados são privados. Uma sessão sem eventos exige confirmação explícita.
+
+Para retomar uma análise interrompida, reutilizar a pasta criada. Estes comandos de exemplo também permitem separar marcação, análise e medição. Usar preparar apenas numa pasta nova.
+
+```powershell
+$video = 'D:\OBS\AAAA-MM-DD\HH-MM-SS\partida.mp4'
+$pasta = 'D:\CreatorEnsaios\sessao01'
+python studio_trial.py preparar $pasta --video $video --encoder amf --duracao 30
+python studio_trial.py analisar $pasta --video $video
+python studio_trial.py medir $pasta --csv "$pasta\marcas.csv"
+```
+
+O ensaio integrado é a primeira comparação. As secções sobre motores externos são para uma fase posterior, após autorização, validação de origem e licença. Não executar binários de terceiros sobre o original sem proteção de escrita.
 
 ## 1. Objetivo da sessão
 
@@ -18,9 +39,9 @@ Não promover nem rejeitar um motor com base num único VOD ou num único result
 1. Confirmar que a branch ativa é `integration/autonomous-creator-production` e registar o SHA do commit.
 2. Confirmar que a instalação Creator 1.2 não foi atualizada e que a `main` permanece intocada.
 3. Escolher um VOD que possa ser usado para avaliação e confirmar que existe autorização para o analisar.
-4. Copiar o VOD para uma pasta de ensaio dedicada. Preservar o original; não editar nem renomear o ficheiro de origem.
+4. Selecionar o original terminado no disco D, em modo de leitura. Não copiar, editar ou renomear a gravação.
 5. Registar o SHA-256, duração, resolução, FPS, idioma, mapa/modo e se existe facecam. Não incluir nomes de utilizador, conversas privadas ou outros dados pessoais no relatório partilhável.
-6. Garantir espaço livre suficiente para cópias, resultados e exports. Não executar testes de falha de energia ou interrupção forçada nesta sessão inicial.
+6. Garantir espaço livre suficiente para cache, resultados e exports. Não executar testes de falha de energia ou interrupção forçada nesta sessão inicial.
 
 ## 3. Identificação do VOD
 
@@ -56,20 +77,20 @@ Criar um JSON por VOD com esta estrutura:
 Regras:
 - `highlights` contém o instante representativo de cada momento que merece ser clipado; não contém intervalos.
 - `events[].at` é o instante do evento, em segundos desde o início do VOD.
-- Usar classes consistentes, por exemplo `kill`, `double_kill`, `triple_kill`, `quad_kill`, `squad_wipe`, `victory`. Não misturar classes equivalentes.
+- Usar classes consistentes, por exemplo `elimination`, `enemy_killed`, `double_kill`, `triple_kill`, `quad_kill`, `squad_wipe`, `victory`. Não misturar classes equivalentes.
 - `text` deve ser a transcrição literal do mesmo segmento de áudio que será comparado. Se não existir referência completa, omitir `text`; não inventar transcrição.
 - Não marcar como evento confirmado texto ambíguo, placares ou mensagens de missão. Registar dúvidas à parte.
 - Guardar o JSON junto dos resultados, fora da pasta de originais.
 
 ## 5. Execução dos motores
 
-Executar cada motor numa pasta isolada, com a mesma cópia de entrada e configuração registada. Desativar transferências automáticas de modelos e qualquer acesso cloud não autorizado. Não instalar motores nem pesos nesta sessão sem decisão explícita.
+Executar cada motor numa pasta isolada, com o mesmo original em modo de leitura e configuração registada. Desativar transferências automáticas de modelos e qualquer acesso cloud não autorizado. Não instalar motores nem pesos nesta sessão sem decisão explícita.
 
 Para Clipper, usar o comando de scan documentado na auditoria, com `--no-library`, e guardar o JSON de saída. Confirmar que a saída se refere a um único vídeo e que não contém erros.
 
 Para Auto Video Editor, guardar o `project.json`/resultado que contém os momentos e, quando disponível, a transcrição. Registar versão, modelo, idioma e parâmetros. Não comparar resultados se o ficheiro de saída não puder ser associado inequivocamente ao VOD.
 
-Para Creator, executar a análise numa cópia da biblioteca de ensaio. A comparação lê a base SQLite em modo só de leitura e exige que a análise esteja concluída.
+Para Creator, executar a análise na biblioteca isolada do ensaio. A comparação lê a base SQLite em modo só de leitura e exige que a análise esteja concluída.
 
 Não executar Wabcut, OpenClipper, Lumen, Cutpoint ou VideoHighlighter como parte da primeira recolha de precisão. A sua avaliação isolada e de licenças continua separada; não os adicionar à distribuição.
 

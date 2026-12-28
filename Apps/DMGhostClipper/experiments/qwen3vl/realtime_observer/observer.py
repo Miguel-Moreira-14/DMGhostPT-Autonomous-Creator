@@ -310,6 +310,21 @@ def has_lower_centre_eliminated_box(ocr_word_boxes: list[dict[str, Any]] | None)
     return False
 
 
+def ambiguous_win(text: str) -> bool:
+    """Reject opponent wins and isolated win text on a statistics panel."""
+    summary = re.search(
+        r"\b(?:E\s*/\s*D\s+RATIO|K\s*/\s*D\s+RATIO|WIN\s*STREAKS?|CONTRACTS)\b",
+        text, re.I,
+    ) and re.search(r"\b(?:KILLS|DAMAGE)\b", text, re.I)
+    opponent = re.search(
+        r"\b(?:ENEMY|OPPONENT|DEFEAT|DERROTA|INIMIG[AO]S?|ADVERS[ÁA]RI[AO]S?)\b",
+        text, re.I,
+    )
+    return bool(opponent or (summary and not re.search(
+        r"\b(?:WARZONE\s+WIN|YOU\s+WON|YOUR\s+SQUAD\s+WON)\b", text, re.I
+    )))
+
+
 def detect_hud_signals(
     text: str,
     ocr_word_boxes: list[dict[str, Any]] | None = None,
@@ -320,6 +335,8 @@ def detect_hud_signals(
     signals = [
         name for name, pattern in EVENT_PATTERNS.items() if pattern.search(text)
     ]
+    if "victory" in signals and ambiguous_win(text):
+        signals.remove("victory")
     if has_lower_centre_eliminated_box(ocr_word_boxes):
         signals.append("elimination_card")
     return signals

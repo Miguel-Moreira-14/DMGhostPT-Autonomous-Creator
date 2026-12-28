@@ -7,6 +7,7 @@ from observer import (
     extract_ocr_text,
     build_ocr_request,
     detect_hud_signals,
+    ambiguous_win,
     is_menu_or_map_screen,
 )
 from match_lifecycle import MatchLifecycleDetector
@@ -237,6 +238,8 @@ def signals(o):
     ]:
         if re.search(pat, o.text, re.I):
             names.add(name)
+    if "victory" in names and ambiguous_win(o.text):
+        names.discard("victory")
     return sorted(names, key=lambda n: (-WEIGHTS[n], n))
 
 

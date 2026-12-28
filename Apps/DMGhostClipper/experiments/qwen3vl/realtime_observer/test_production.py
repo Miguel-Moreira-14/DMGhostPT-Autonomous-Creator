@@ -338,3 +338,10 @@ class Production(unittest.TestCase):
             html = open_file.call_args_list[0].args[0].read_text("utf8")
             self.assertIn('value="victory"', html)
             self.assertNotIn("__EVENTS__", html)
+
+    def test_opponent_and_partial_scoreboard(self):
+        from studio_ai import signals
+        for text in ["ENEMY\nVICTORY","VITÓRIA INIMIGA","KILLS\nE/D RATIO\nVICTORY\nDAMAGE\nCONTRACTS","VICTORY 11 KILLS WINSTREAKS"]:
+            self.assertNotIn("victory",signals(Observation(0,text,0,0,50)))
+        for text in ["WARZONE WIN 10 KILLS DAMAGE E/D RATIO","VICTORY","VITÓRIA"]:
+            self.assertIn("victory",signals(Observation(0,text,0,0,50)))

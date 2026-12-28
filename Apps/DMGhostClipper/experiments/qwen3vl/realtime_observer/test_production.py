@@ -225,3 +225,14 @@ class Production(unittest.TestCase):
         self.assertEqual(l.rows("select error from jobs")[0][0], "encoder")
         self.assertEqual(digest(path), asset)
         self.assertFalse(l.rows("select 1 from items where type='PublishedPackage'"))
+
+    def test_boot_simulated(self):
+        from studio_validate import boot_test
+
+        folder = self.l.home / "sandbox"
+        boot_test(folder, "before", 100)
+        with self.assertRaises(FileExistsError):
+            boot_test(folder, "before", 100)
+        with self.assertRaises(ValueError):
+            boot_test(folder, "after", 100)
+        self.assertIn("retomado", boot_test(folder, "after", 200))

@@ -12,4 +12,4 @@ Branch de trabalho `integration/autonomous-creator-production`. Consultar o [est
 | P1 | E, operação prolongada | Medir crescimento do histórico, uso da cache, reserva em volumes diferentes e tempos de atualização do painel |
 | P2 | F, plataformas | Qualquer envio futuro exige decisão específica, APIs oficiais e autorização. Manter aprovação humana |
 
-A [auditoria dos candidatos](AUDITORIA_MOTORES_EXTERNOS.md) fixa as fontes. A publicação de uma versão de instalação fica suspensa até haver evidência para as prioridades P0.
+A [auditoria dos candidatos](AUDITORIA_MOTORES_EXTERNOS.md) fixa as fontes. O [guia da sessão de validação com VODs reais](GUIA_SESSAO_TESTES_REAIS.md) prepara a recolha de referência, comparação e revisão visual sem depender de alterações à instalação. A publicação de uma versão de instalação fica suspensa até haver evidência para as prioridades P0.

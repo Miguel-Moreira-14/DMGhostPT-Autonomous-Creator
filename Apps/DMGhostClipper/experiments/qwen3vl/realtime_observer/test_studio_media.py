@@ -79,11 +79,13 @@ class Integration(unittest.TestCase):
                 lib.scan(folder, 2, 5)
                 c = lib.settings()["Configurações"]
                 c.update(
-                    resolution="720p",
+                    resolution=os.getenv("TEST_RESOLUTION", "720p"),
                     free_gb=0,
                     encoder=os.getenv("TEST_ENCODER", "cpu"),
                 )
                 lib.configure("Configurações", c)
+                if c["encoder"] == "amf":
+                    lib.configure("IA", dict(lib.settings()["IA"], fallback=False))
                 pipe = Pipeline(lib)
                 while lib.step(pipe.handlers):
                     pass
@@ -114,7 +116,8 @@ class Integration(unittest.TestCase):
                     items("HighlightCandidate")[0]["events"][0]["kind"], "victory"
                 )
                 self.assertEqual(
-                    {x["qc"]["width"] for x in items("PublishedPackage")}, {720, 1280}
+                    {x["qc"]["width"] for x in items("PublishedPackage")},
+                    ({1080, 1920} if c["resolution"] == "1080p" else {720, 1280}),
                 )
                 self.assertFalse(lib.rows("select * from items where approved=1"))
                 key = lib.rows("select id from items where type='PublishedPackage'")[0][

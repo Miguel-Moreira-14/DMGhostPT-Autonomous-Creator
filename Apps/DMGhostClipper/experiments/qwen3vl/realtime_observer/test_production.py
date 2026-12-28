@@ -236,3 +236,19 @@ class Production(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot_test(folder, "after", 100)
         self.assertIn("retomado", boot_test(folder, "after", 200))
+
+    def test_profile_resume(self):
+        l = self.l
+        l.configure(
+            "IA",
+            dict(
+                self.c, allow_cloud_text=True, cloud_text_url="https://example.invalid"
+            ),
+        )
+        profile = l.profile("x")
+        l.configure("IA", dict(self.c, interval=2))
+        l.configure("Content DNA", dict(l.settings()["Content DNA"], brand="New"))
+        self.assertEqual(profile, l.profile("x"))
+        self.assertNotEqual(profile, l.profile("y"))
+        self.assertNotIn("example.invalid", dump(profile))
+        self.assertFalse(profile["IA"]["allow_cloud_text"])

@@ -259,7 +259,7 @@ class Pipeline:
     def analyse(self, asset):
         l = self.l
         media = l.get(asset)
-        settings = l.settings()
+        settings = l.profile(asset)
         c = settings["Configurações"]
         dna = settings["Content DNA"]
         if digest(media["path"]) != asset:
@@ -303,14 +303,28 @@ class Pipeline:
             for format in ("9:16", "16:9"):
                 l.checkpoint(asset)
                 p = self.engines.edit(c, dna, media, pick, format, caps)
-                self.queue(asset, id, p)
+                self.queue(asset, id, p, settings)
 
-    def queue(self, asset, candidate, p):
+    def queue(self, asset, candidate, p, settings=None):
         p.validate()
         data = p.dumps()
-        dna = self.l.settings()["Content DNA"]
+        settings = settings or self.l.settings()
+        dna = settings["Content DNA"]
+        original = Path(self.l.get(asset)["path"]).resolve()
+        sources = {Path(c.path).resolve() for c in p.cuts}
+        sources.update(
+            Path(x).resolve()
+            for x in [p.music, *(layer.path for layer in p.layers)]
+            if x
+        )
+        resources = {str(x): digest(x) for x in sorted(sources - {original})}
+        options = dict(
+            encoder=settings["Configurações"]["encoder"],
+            ai=dict(settings["IA"], allow_cloud_text=False, cloud_text_url=""),
+            resources=resources,
+        )
         key = hashlib.sha256(
-            (asset + candidate + data + dump(dna)).encode()
+            (asset + candidate + data + dump(dna) + dump(options)).encode()
         ).hexdigest()[:26]
         path = self.l.home / "projects" / (key + ".dmgclip")
         if not path.exists():
@@ -322,7 +336,9 @@ class Pipeline:
         )
         clips = self.l.get(asset).get("clips")
         target = Path(clips) / key if clips else self.l.home / "exports" / key
-        self.l.enqueue(key, "render", asdict(RenderJob(key, str(target))))
+        self.l.enqueue(
+            key, "render", dict(asdict(RenderJob(key, str(target))), options=options)
+        )
 
     def render(self, arg):
         l = self.l
@@ -347,6 +363,18 @@ class Pipeline:
         if digest(l.get(asset)["path"]) != asset:
             raise ValueError("Conteúdo original alterado")
         settings = l.settings()
+        options = arg.get("options")
+        if options:
+            for name, expected in options["resources"].items():
+                if digest(name) != expected:
+                    raise ValueError("Recurso de edição alterado")
+            live = settings["IA"]
+            settings["IA"] = dict(
+                options["ai"],
+                allow_cloud_text=live["allow_cloud_text"],
+                cloud_text_url=live["cloud_text_url"],
+            )
+            settings["Configurações"]["encoder"] = options["encoder"]
         dna = project.get("dna") or settings["Content DNA"]
         path = folder / "video.mp4"
         if not path.exists():

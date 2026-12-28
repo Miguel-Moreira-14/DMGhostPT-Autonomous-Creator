@@ -237,6 +237,7 @@ class Library:
         create index if not exists byasset on items(asset,type);
         create table if not exists jobs(id text primary key,kind text,arg text,status text default 'pending',error text default '',checkpoint real default 0);
         create table if not exists files(path text primary key,size int,mtime int,since real,asset text);
+        create table if not exists analysis_profiles(asset text primary key,profile text not null);
         create table if not exists config(name text primary key,value text);
         create table if not exists log(at real,level text,message text);
         create table if not exists requests(token text primary key,at real,status text,path text);
@@ -277,6 +278,26 @@ class Library:
         for k, v in self.rows("select * from config"):
             c[k].update(json.loads(v))
         return c
+
+    def profile(self, asset):
+        current = self.settings()
+        c = current["Configurações"]
+        ai = dict(current["IA"], allow_cloud_text=False, cloud_text_url="")
+        profile = {
+            "IA": ai,
+            "Content DNA": current["Content DNA"],
+            "Configurações": {
+                k: c[k] for k in ("fps", "duration", "resolution", "limit", "encoder")
+            },
+        }
+        self.change(
+            "insert or ignore into analysis_profiles values(?,?)", asset, dump(profile)
+        )
+        return json.loads(
+            self.rows("select profile from analysis_profiles where asset=?", asset)[0][
+                0
+            ]
+        )
 
     def configure(self, k, v):
         if set(v) != set(DEFAULTS[k]) or any(

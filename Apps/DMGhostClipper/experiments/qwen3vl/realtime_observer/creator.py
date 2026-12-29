@@ -546,11 +546,21 @@ class App(tk.Tk):
         def items(kind):
             return [json.loads(row[0]) for row in self.lib.rows(
                 "select payload from items where type=? and asset=?",kind,asset)]
-        summary = kill_summary(eligible(items("CombatEvent"),items("Observation")))
+        events=eligible(items("CombatEvent"),items("Observation"))
+        if not any(e.get("source")=="HUD ordinal" for e in events):
+            from studio_editorial import native_moments
+            media=self.lib.get(asset)
+            live=[json.loads(r[0]) for r in self.lib.rows("select payload from items where type='LiveCandidate'")]
+            picks=native_moments(media,live,self.lib.settings()["Configurações"])
+            events.extend(e for p in picks for e in p.events if e["source"]=="HUD ordinal")
+        if not any(e.get("source")=="HUD ordinal" for e in events):
+            from studio_hud import recorded_cards
+            events.extend(recorded_cards(items("Observation")))
+        summary = kill_summary(events)
         messagebox.showinfo("HUD · gravação selecionada",
             f"Total estimado: {summary['total']}\n"
             f"Ordinais lidos: {summary['direct']}\n"
-            f"Inferidos por salto e medalha: {summary['inferred']}")
+            f"Inferidos por sequência ou medalha: {summary['inferred']}")
 
     def play_selected(self):
         key=self.selected()

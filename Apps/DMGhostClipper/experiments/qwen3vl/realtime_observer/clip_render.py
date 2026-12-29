@@ -251,6 +251,27 @@ def join_stems(graph, cuts):
         graph.append(f"[{current}]anull[isolated{track}]")
 
 
+def caption_words(rows,allow_draft=False):
+    words=[]
+    review=False
+    for row in rows:
+        prob=row.get("no_speech_prob",0)
+        score=row.get("avg_logprob",0)
+        part=row.get("words",[])
+        if prob>=.5 or not part:
+            continue
+        if score<=-1:
+            if not allow_draft or score<=-1.35 or prob>=.45:
+                continue
+            review=True
+        if len(part)>=8 and len({w["text"].casefold() for w in part})<len(part)*.35:
+            continue
+        if len(part)>max(6,7*(row["end"]-row["start"])):
+            continue
+        words.extend(part)
+    return words,review
+
+
 class Job:
     def __init__(self):
         self.cancelled=threading.Event()
@@ -291,7 +312,8 @@ class Job:
             if p.returncode:
                 raise RuntimeError(err.decode("utf8","replace")[:750] or "Falha no processamento.")
 
-    def transcribe(self,c,words=False):
+    def transcribe(self,c,words=False,portuguese=False):
+        self.review_speech=False
         if not probe(media(c.path,VIDEO))[3]:
             raise ValueError("Este vídeo não tem faixa de áudio.")
         python=PYTHON
@@ -300,13 +322,14 @@ class Job:
             raise ValueError("Faster-Whisper Base local indisponível.")
         with tempfile.TemporaryDirectory() as tmp:
             self.run(["ffmpeg","-v","error","-nostdin","-ss",str(c.start),"-protocol_whitelist","file,pipe",
-                      "-i",c.path,"-t",str(c.end-c.start),"-map",f"0:a:{c.track-1}","-vn","-ac","1","-ar","16000","-c:a","pcm_s16le","voice.wav"],tmp)
+                      "-i",c.path,"-t",str(c.end-c.start),"-map",f"0:a:{c.track-1}","-vn","-ac","1","-ar","16000",
+                      *(["-af","aresample=16000,aformat=sample_fmts=s16:channel_layouts=mono,highpass=f=90,volume=12dB"] if portuguese else []),
+                      "-c:a","pcm_s16le","voice.wav"],tmp)
             self.progress=(Path(tmp)/"speech.progress",None)
-            self.run([str(python),"-B",str(WORKER),str(model),"voice.wav","speech.json"]+(["--words"] if words else []),tmp)
+            self.run([str(python),"-B",str(WORKER),str(model),"voice.wav","speech.json"]+(["--words"] if words else [])+(["--pt"] if portuguese else []),tmp)
             rows=json.loads((Path(tmp)/"speech.json").read_text("utf8"))["segments"]
             if words:
-                rows=[word for row in rows if row.get("no_speech_prob",0)<.5
-                      and row.get("avg_logprob",0)>-1 for word in row.get("words",[])]
+                rows,self.review_speech=caption_words(rows,portuguese)
             return [[round(c.start+r["start"],3),min(c.end,round(c.start+r["end"],3)),r["text"]]
                     for r in rows if r["text"] and r["start"]<min(c.end-c.start,r["end"])-.01]
 

@@ -51,6 +51,12 @@ def editorial(picks, events, observations, matches, duration, config):
         peak = max((v for t,v in samples if first-2 <= t <= last+3), default=0)
         audio = min(4, peak / max(.01, median(nearby))) if nearby else 0
         reason = f'{len(group)} HUD · {first:.1f}s · pico de áudio {audio:.1f}×'
+        from studio_hud import kill_summary
+        if len(group)>1 and all(e.get("evidence") for e in group):
+            inferred=kill_summary(group)["inferred"]
+            if inferred:
+                reason+=f" · inferidas {inferred}"
+                score+=10*len(inferred)
         pool.append((HighlightCandidate(start, end, score, reason,
                                         group + list(unique.values())), audio))
     chosen = []
@@ -91,15 +97,49 @@ def native_moments(media, live, config):
     st = path.stat()
     if abs(st.st_mtime-st.st_ctime-duration)>2:
         return []
+    import json
+    from studio_hud import burst_gap
     events = []
-    for item in live:
-        if not item.get("hit") or item.get("canvas") != [media["width"],media["height"]]:
+    previous=None
+    for item in sorted(live,key=lambda x:x.get("utc",0)):
+        if item.get("review")=="rejected" or not item.get("hit") or item.get("canvas") != [media["width"],media["height"]]:
             continue
         t = item["utc"] - st.st_ctime - (item["timeline_end"]-item["at"]) + (item.get("offset") or 0)
         if 0 <= t < duration:
-            events.append(dict(at=t,kind="elimination",source="HUD ordinal",evidence="{}",
+            hit=dict(item["hit"],at=t)
+            hit["inferred"]=burst_gap(previous,hit)
+            previous=hit
+            events.append(dict(at=t,kind="elimination",source="HUD ordinal",evidence=json.dumps(hit),
                                confidence=float(item["hit"].get("confidence",.8))))
     return editorial([],events,[],[],duration,config)
+
+
+def combat_cuts(picks, observations):
+    """Keep only fights anchored to confirmed kills. Budget is a ceiling."""
+    import re
+    result=[]
+    for pick in picks:
+        hits=[e for e in pick.events if e.get("source")=="HUD ordinal"
+              and e.get("kind")=="elimination" and pick.start<=e["at"]<pick.end
+              and e.get("review") not in ("rejected","unconfirmed")]
+        if not hits:
+            continue
+        first=min(e["at"] for e in hits)
+        last=max(e["at"] for e in hits)
+        start=max(pick.start,first-4.5)
+        end=min(pick.end,last+1.6)
+        if first-start<.5 or end-last<.35:
+            continue
+        text=" ".join(o["text"].upper() for o in observations if start<=o["at"]<end)
+        if re.search(r"GAME STARTS IN|WARM[ -]?UP|PRE.MATCH|SPECTATING|KILLCAM",text):
+            continue
+        bonus=sum(value for pattern,value in (
+            (r"HEADSHOT|KNIFE ELIM",24),(r"SQUAD WIP|TEAM WIP",22),
+            (r"ENEMY DOWN|DOWNED",14),(r"ELIMINAT",8))
+            if re.search(pattern,text))
+        result.append(HighlightCandidate(start,end,pick.score+bonus,pick.reason,
+            [e for e in pick.events if start<=e["at"]<end]))
+    return result
 
 
 def montage_order(picks, budget):

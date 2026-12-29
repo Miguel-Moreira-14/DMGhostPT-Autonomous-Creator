@@ -86,7 +86,8 @@ class Integration(unittest.TestCase):
                 lib.configure("Configurações", c)
                 if c["encoder"] == "amf":
                     lib.configure("IA", dict(lib.settings()["IA"], fallback=False))
-                pipe = Pipeline(lib)
+                # This fixture exercises the general trial (medals and victory, no ordinal cards).
+                pipe = Pipeline(lib,combat_only=False)
                 while lib.step(pipe.handlers):
                     pass
                 self.assertEqual(

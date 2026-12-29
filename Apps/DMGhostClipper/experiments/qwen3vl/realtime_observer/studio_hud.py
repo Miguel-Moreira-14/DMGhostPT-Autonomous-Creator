@@ -63,6 +63,24 @@ def frames(path, rate=6):
                 p.kill()
 
 
+def burst_gap(prev,hit):
+    """Bound a missing ordinal between two independently confirmed cards."""
+    if not prev or not 0 < hit["at"]-prev["at"] <= 5:
+        return []
+    n=prev.get("ordinal",0)
+    if not n or hit.get("ordinal")!=n+2 or hit.get("gap")!=[n+1]:
+        return []
+    for card in (prev,hit):
+        reads=card.get("readings",[])
+        if any(r.get("counter") not in (None,card["ordinal"]) for _,r in reads):
+            return []
+        if len({t for t,r in reads if r.get("ordinal")==card["ordinal"]})<2:
+            return []
+        if not any("KILL" in "".join(r["raw"].upper().split()) for _,r in reads):
+            return []
+    return [n+1]
+
+
 class Tracker:
     def __init__(self):
         self.hits = deque(maxlen=32)
@@ -90,6 +108,8 @@ class Tracker:
                    gap=list(range(self.last+1,n)) if self.last else [],
                    confidence=0.95 if strong else 0.75, focus=50)
         self.last, self.last_at = n,t
+        if self.confirmed:
+            hit["inferred"]=burst_gap(self.confirmed[-1],hit)
         self.confirmed.append(hit)
         return hit
 
@@ -161,15 +181,46 @@ def persist_queue(lib,asset,picks,c,ai):
     return picks[:limit]
 
 
+def recorded_cards(observations):
+    """Fallback for an imported recording without linked live evidence."""
+    from observer import ordinal_kill_number
+    import json
+    tracker=Tracker()
+    for o in sorted(observations,key=lambda item:item["at"]):
+        text=o["text"].upper()
+        if re.search(r"KILLCAM|SPECTATING|PRE.MATCH|WARM[ -]?UP|GAME STARTS IN",text):
+            tracker.hits.clear()
+            continue
+        n=ordinal_kill_number(text)
+        if not n:
+            continue
+        hit=tracker.observe(o["at"],dict(ordinal=n,raw=text,counter=None))
+        if hit:
+            yield dict(at=hit["at"],kind="elimination",source="HUD ordinal",
+                       evidence=json.dumps(hit),confidence=hit["confidence"])
+
+
 def kill_summary(events):
     """Treat counter jumps as unlocated evidence, never individual combat events."""
     import json
     ordered = sorted(events,key=lambda e:e["at"])
-    hits = [dict(json.loads(e["evidence"]),at=e["at"]) for e in ordered if
-            e.get("source")=="HUD ordinal" and e.get("review")!="rejected"]
+    hits=[]
+    for e in ordered:
+        if e.get("source")!="HUD ordinal" or e.get("review") in ("rejected","unconfirmed"):
+            continue
+        try:
+            hit=json.loads(e.get("evidence","{}"))
+        except (ValueError,TypeError):
+            continue
+        if isinstance(hit,dict) and hit.get("ordinal"):
+            hits.append(dict(hit,at=e["at"]))
     inferred = []
     for prev,hit in zip(hits,hits[1:]):
-        if not (prev["counter_match"] and hit["counter_match"]):
+        gap=burst_gap(prev,hit)
+        if gap:
+            inferred.extend(gap)
+            continue
+        if not (prev.get("counter_match") and hit.get("counter_match")):
             continue
         if hit["ordinal"] != prev["ordinal"]+2 or hit["gap"]!=[prev["ordinal"]+1]:
             continue

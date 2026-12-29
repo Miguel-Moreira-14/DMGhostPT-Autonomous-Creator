@@ -20,7 +20,8 @@ def main():
     model = WhisperModel(str(model_dir), device='cpu', compute_type='int8', cpu_threads=6,
                          local_files_only=True)
     # FFmpeg already decoded the media; avoid a second decoder and PyAV version coupling.
-    segments, info = model.transcribe(load_pcm16(audio), beam_size=3, vad_filter=True,
+    segments, info = model.transcribe(load_pcm16(audio), beam_size=5 if "--pt" in sys.argv[4:] else 3, vad_filter=True,
+                                      language="pt" if "--pt" in sys.argv[4:] else None,
                                       condition_on_previous_text=False, word_timestamps=words)
     result = []
     for item in segments:

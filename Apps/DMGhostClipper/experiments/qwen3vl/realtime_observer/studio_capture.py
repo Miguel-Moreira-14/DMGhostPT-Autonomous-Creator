@@ -299,6 +299,8 @@ class Capture:
         self.log_candidate(item)
         self.pending.append(item)
         self.moment_count+=1
+        if hit and hit.get("inferred"):
+            self.activity_event(f"Baixa {hit['inferred'][0]} inferida · mesmo Backtrack","moment")
         name={"elimination":"Eliminação","double_kill":"Baixa dupla","triple_kill":"Baixa tripla",
               "quad_kill":"Baixa quádrupla","multi_kill":"Várias baixas","squad_wipe":"Equipa eliminada",
               "victory":"Vitória"}.get(key,"Momento")

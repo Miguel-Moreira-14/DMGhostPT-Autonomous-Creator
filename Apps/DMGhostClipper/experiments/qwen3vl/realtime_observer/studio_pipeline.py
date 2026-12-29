@@ -6,6 +6,11 @@ from PIL import Image
 import copy
 
 
+def slice_words(words,start,end):
+    return [[max(start,a),min(end,b),text] for a,b,text in words
+            if start <= (a+b)/2 < end and .01 < b-a < 2.5]
+
+
 def translated_srt(p, ai, lang):
     translated = copy.deepcopy(p)
     for cut in translated.cuts:
@@ -275,7 +280,8 @@ class Engines:
 
 
 class Pipeline:
-    def __init__(self, l, stop=None, engines=None):
+    def __init__(self, l, stop=None, engines=None, *, combat_only=True):
+        self.combat_only=combat_only
         self.engines = engines or Engines()
         self.stop = stop
         self.l = l
@@ -351,6 +357,9 @@ class Pipeline:
             live = [json.loads(r[0]) for r in l.rows("select payload from items where type='LiveCandidate'")]
             native = native_moments(media,live,c)
             events.extend(e for pick in native for e in pick.events if e["source"]=="HUD ordinal")
+        if not any(e.get("source")=="HUD ordinal" for e in events):
+            from studio_hud import recorded_cards
+            events.extend(recorded_cards(observations))
         matches = list(self.engines.matches(observations,media["duration"]))
         for i,m in enumerate(matches):
             l.put(asset+":m"+str(i),asset,m)
@@ -363,6 +372,9 @@ class Pipeline:
             matches,weights,settings["IA"]["dedup_seconds"],
             **({"profile":profile} if self.engines.select is direct else {}))
         picks = editorial(picks,events,observations,matches,media["duration"],profile)
+        from studio_editorial import combat_cuts
+        if self.combat_only:
+            picks = combat_cuts(picks,observations)
         selected = montage_order(picks,req["budget"])
         if not selected:
             raise ValueError("Sem momentos confirmados. Revê o original na biblioteca.")
@@ -372,12 +384,15 @@ class Pipeline:
             l.change("insert or replace into items(id,asset,type,v,payload) values(?,?,?,?,?)",
                      f"{asset}:rank:{i}",asset,"CandidateQueue",1,dump(payload))
         cuts=[]
+        transcript=None
         for i,pick in enumerate(selected):
             l.put(asset+"-montage-"+str(i),asset,pick)
             cut=Cut(media["path"],pick.end,pick.start,fade=.08,style="Realce")
             if dna["subtitles"] and media["audio"] and settings["IA"]["speech"]:
                 stage(f"A transcrever {i+1}/{len(selected)}")
-                cache=f"{asset}:speech:{pick.start}:{pick.end}"
+                local=settings["IA"]["speech"]=="faster-whisper-base"
+                pt=local and any(lang.lower().startswith("pt") for lang in dna.get("languages",["pt-PT"]))
+                cache=f"{asset}:speech:v2:{settings['IA']['speech']}:{pt}:{pick.start}:{pick.end}"
                 rows=l.rows("select payload from items where id=?",cache)
                 if rows:
                     cut.captions=json.loads(rows[0][0])
@@ -385,13 +400,26 @@ class Pipeline:
                     voice=copy.copy(cut)
                     voice.track=2 if media["audio"]==3 else 1
                     try:
-                        cut.captions=(Job().transcribe(voice,words=True)
-                            if settings["IA"]["speech"]=="faster-whisper-base" else ai.captions(voice))
+                        speech=Job()
+                        if pt and media["audio"]==3 and media["duration"]<=1800:
+                            # Sparse speech needs context. Decode the isolated mic just once.
+                            if transcript is None:
+                                voice.start,voice.end=0,media["duration"]
+                                transcript=speech.transcribe(voice,words=True,portuguese=True)
+                                review_transcript=speech.review_speech
+                            cut.captions=slice_words(transcript,cut.start,cut.end)
+                            speech.review_speech=review_transcript
+                        else:
+                            cut.captions=(speech.transcribe(voice,words=True,portuguese=pt)
+                                if local else ai.captions(voice))
+                        if local and speech.review_speech and cut.captions:
+                            l.log(f"Rever legendas do corte {i+1} · baixa confiança","warning")
                     except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
                         l.log("Sem legendas · "+str(exc),"warning")
                     else:
-                        l.change("insert or ignore into items(id,asset,type,v,payload) values(?,?,?,?,?)",
-                                 cache,asset,"SpeechCache",1,dump(cut.captions))
+                        if cut.captions and not (local and speech.review_speech):
+                            l.change("insert or ignore into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+                                     cache,asset,"SpeechCache",1,dump(cut.captions))
             cuts.append(cut)
         w,h=media["width"],media["height"]
         fmt="9:16" if w*16==h*9 else "16:9" if w*9==h*16 else "Original"

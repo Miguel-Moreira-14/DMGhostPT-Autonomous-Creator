@@ -146,7 +146,8 @@ def run_analysis(video, folder):
         l.recover()
         s = video.stat()
         l.enqueue("source", "import", [str(video), s.st_mtime_ns, s.st_size])
-        p = Pipeline(l)
+        # The annotated trial measures all event classes, including non-combat highlights.
+        p = Pipeline(l,combat_only=False)
         start = time.monotonic()
         from studio_matches import manual, decide
         # The explicit CLI analysis command is the trial operator's confirmation.

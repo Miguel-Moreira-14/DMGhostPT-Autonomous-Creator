@@ -76,6 +76,12 @@ def montage_prompt(app, row):
         line("Montagem pronta para revisão",17)
         pack=lib.get(row["project"]+":package")
         line(f'{Path(media["path"]).name}   ·   {pack["qc"]["duration"]:.1f} s')
+        from clip_render import Project
+        project=Project.load(lib.get(row["project"])["path"])
+        if any(c.captions for c in project.cuts):
+            line("Legendas automáticas · confirma o texto em Editar cortes antes de publicar.",color=GOLD)
+        else:
+            line("Sem legendas · não foi transcrita fala nos cortes selecionados.",color=GOLD)
         def close():
             lib.change("update montages set notified=1 where id=?",row["id"])
             win.destroy()

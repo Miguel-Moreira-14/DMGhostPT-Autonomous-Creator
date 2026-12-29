@@ -329,6 +329,11 @@ class Job:
             self.run([str(python),"-B",str(WORKER),str(model),"voice.wav","speech.json"]+(["--words"] if words else [])+(["--pt"] if portuguese else []),tmp)
             rows=json.loads((Path(tmp)/"speech.json").read_text("utf8"))["segments"]
             if words:
+                # Keep only time ranges for locally retrying VAD speech rejected
+                # by the confidence of a longer, silence-heavy context.
+                self.speech_windows=[(w["start"]+c.start,w["end"]+c.start)
+                    for row in rows for w in row.get("words",[])
+                    if .01<w["end"]-w["start"]<2.5]
                 rows,self.review_speech=caption_words(rows,portuguese)
             return [[round(c.start+r["start"],3),min(c.end,round(c.start+r["end"],3)),r["text"]]
                     for r in rows if r["text"] and r["start"]<min(c.end-c.start,r["end"])-.01]

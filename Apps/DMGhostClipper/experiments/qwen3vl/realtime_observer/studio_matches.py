@@ -14,7 +14,10 @@ def results_screen(text):
            "WINSTR" in s and ("DAMAGE" in s or "CONTRACT" in s))
     placement=(re.search(r"\b\d{1,3}(ST|ND|RD|TH) PLACE\b",s) and
                "SCOREBOARD" in s and re.search(r"MATCH SU[A-Z]{4,7}",s))
-    return bool(stats or placement)
+    progression=("DISMISS" in s and "WEAPON" in s and (
+        ("LEVEL" in s and "NEXT UNLOCK" in s and "SKIP" in s) or
+        ("TOP PERFORM" in s and ("SEARCHING FOR" in s or "CONNECTING" in s))))
+    return bool(stats or placement or progression)
 
 
 def menu_context(text):

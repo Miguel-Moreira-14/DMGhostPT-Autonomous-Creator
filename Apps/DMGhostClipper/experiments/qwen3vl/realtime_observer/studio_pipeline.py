@@ -407,8 +407,15 @@ class Pipeline:
                                 voice.start,voice.end=0,media["duration"]
                                 transcript=speech.transcribe(voice,words=True,portuguese=True)
                                 review_transcript=speech.review_speech
+                                windows=getattr(speech,"speech_windows",[])
                             cut.captions=slice_words(transcript,cut.start,cut.end)
                             speech.review_speech=review_transcript
+                            if not cut.captions and any(cut.start <= (a+b)/2 < cut.end for a,b in windows):
+                                voice.start=max(0,cut.start-3)
+                                voice.end=min(media["duration"],cut.end+3)
+                                retry=speech.transcribe(voice,words=True,portuguese=True)
+                                cut.captions=slice_words(retry,cut.start,cut.end)
+                                speech.review_speech=True
                         else:
                             cut.captions=(speech.transcribe(voice,words=True,portuguese=pt)
                                 if local else ai.captions(voice))

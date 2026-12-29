@@ -50,6 +50,16 @@ class MatchTests(unittest.TestCase):
             cap.watch.observe(HELICOPTER_DEPLOYMENT,t)
         self.assertEqual(cap.watch.start,23)
 
+    def test_victory_progression(self):
+        w=MatchWatch()
+        w.start=2
+        w.detector.in_match=True
+        for t in (3,4):
+            self.assertIsNone(w.observe("WEAPON LEVEL NEXT UNLOCK",t))
+        screen="LEVEL WEAPON DISMISS NEXT UNLOCK PRESTIGE MASTER SKIP CONNECTING"
+        self.assertIsNone(w.observe(screen,5))
+        self.assertEqual(w.observe(screen,6),("ended",2))
+
     def media(self,key):
         f=self.root/(key+".mp4")
         f.touch()

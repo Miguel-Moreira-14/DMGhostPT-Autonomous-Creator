@@ -1,8 +1,39 @@
 """Persistent match requests. Only a positive decision can enqueue analysis."""
-import time
+import re
 import json
 from pathlib import Path
 from match_lifecycle import MatchLifecycleDetector, match_signal
+
+
+def menu_context(text):
+    """Only request the extra OCR pass on likely home screens."""
+    return bool(re.search(r"\b(?:WARZ[O0]NE?|INVITE PLAYER|VIEW ALL FRIENDS|PLAYER LIST|XP BOOST|CHALLENGES|SQUAD.FIL|CAMOS)\b",text,re.I))
+
+
+def incompatible_screen(text):
+    return bool(re.search(
+        r"SEARCHING|HING FOR A MATCH|CANCEL|LAUNCHING|MATCH START|SPECTATING|"
+        r"KILLCAM|DEPLOYING|PACKET (?:LOSS|TOSS)|SELECT CLASS",text,re.I))
+
+
+def idle_controls(text, controls):
+    combined=(text+" "+controls).upper()
+    if incompatible_screen(combined):
+        return False
+    # The play tile is independent from the rotating challenges and social list.
+    compact=re.sub("[^A-Z0-9]","",controls.upper())
+    if not re.search("F[I1]NDAMATC",compact):
+        return False
+    anchors=(r"WARZ[O0]NE?",r"INVITE PLAYER|VIEW ALL FRIENDS|PLAYER LIST|ONLINE",
+             r"CHALLENGES|CAMOS|CALLING CAR",r"SQUAD.FIL|OPEN.AAR|AAR SUMMARY|MAP ROTAT",
+             r"XP BOOST")
+    return sum(bool(re.search(p,combined)) for p in anchors)>=2
+
+
+def play_tile(im):
+    from PIL import ImageOps
+    area=im.crop((0,745,580,1050)).convert("L")
+    return ImageOps.autocontrast(area).resize((1160,610))
 
 
 class MatchWatch:
@@ -11,14 +42,19 @@ class MatchWatch:
         self.start = None
         self.end_hits = 0
 
-    def observe(self, text, utc):
-        if self.detector.in_match and match_signal(text)[0] == "end":
+    def observe(self, text, utc, controls=""):
+        if self.detector.in_match and incompatible_screen(text+" "+controls):
+            self.end_hits = 0
+            return
+        if self.detector.in_match and (match_signal(text)[0] == "end" or idle_controls(text,controls)):
             self.end_hits += 1
             if self.end_hits < 2:
                 return
+            self.end_hits = 0
+            change = self.detector.force_end("WARZONE MAIN MENU")
         else:
             self.end_hits = 0
-        change = self.detector.observe(text)
+            change = self.detector.observe(text)
         if change and change.event == "started":
             self.start = utc
             return "started", utc
@@ -62,7 +98,8 @@ def resolve(lib, now):
             lib.change("""update or ignore montages set asset=?,partner=?,shift=?,state='pending'
                           where id=? and state='waiting'""",
                        asset,other[0] if other else None,other[2]-t if other else 0,req["id"])
-        elif now-req["ended"]>120 or len(vertical)>1:
+        elif len(vertical)>1 or (now-req["ended"]>120 and not lib.rows(
+                "select 1 from jobs where kind='import' and status in ('pending','running') limit 1")):
             lib.change("update montages set state='review' where id=?",req["id"])
 
 

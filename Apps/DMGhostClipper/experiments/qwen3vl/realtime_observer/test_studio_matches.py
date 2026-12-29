@@ -16,6 +16,15 @@ class MatchTests(unittest.TestCase):
         self.lib=Library(self.root)
         self.addCleanup(lambda:self.lib.db.close())
 
+    def test_expiry_waits_for_backtrack_import(self):
+        from studio_capture import expire_requests
+        for token in ("DMG-first","DMG-second"):
+            self.lib.change("insert into requests values(?,1,'accepted',NULL)",token)
+        self.lib.enqueue("job","import",["DMG-first.mp4",1,2,None])
+        expire_requests(self.lib,400)
+        self.assertEqual(dict(self.lib.rows("select token,status from requests")),
+                         {"DMG-first":"accepted","DMG-second":"expired"})
+
     def media(self,key):
         f=self.root/(key+".mp4")
         f.touch()
@@ -105,3 +114,42 @@ class ConfirmationWindow(unittest.TestCase):
                 self.assertEqual(len(app.lib.rows("select * from jobs")),1)
             finally:
                 app.close()
+
+class HomeScreenRegression(unittest.TestCase):
+    def test_december_29_partial_ocr(self):
+        from studio_matches import menu_context
+        watch=MatchWatch()
+        watch.detector.force_start()
+        watch.start=10
+        a="WARZONE PAILY.CHALLENGES e MATC Invite Player ONLINE PLAYER LIST"
+        b="Complete Daily Challenges IrwitePlayer ONLINE View All Friends"
+        roi="MAP ROTATION 6:43 e FIND A MATC SQUAD FILL OPEN AAR SUMMARY"
+        self.assertTrue(menu_context(a) and menu_context(b))
+        self.assertIsNone(watch.observe(a,100,roi))
+        self.assertEqual(watch.observe(b,101,roi),("ended",10))
+        self.assertIsNone(watch.observe(a,102,roi))
+
+    def test_cancel_search_and_isolated_hits_do_not_end(self):
+        watch=MatchWatch()
+        watch.detector.force_start()
+        for index,text in enumerate(["CANCEL","LAUNCHING","SEARCHING FOR A MATCH","KILLCAM",
+                                     "SPECTATING","PACKET LOSS","SELECT CLASS","MATCH START"]):
+            self.assertIsNone(watch.observe(IDLE_MENU,index*2,"FIND A MATCH"))
+            self.assertIsNone(watch.observe(IDLE_MENU+text,index*2+1,"FIND A MATCH"))
+        self.assertTrue(watch.detector.in_match)
+        for t in (30,31):
+            self.assertIsNone(watch.observe("WARZONE",t,"FIND A MATC"))
+
+    def test_wait_for_long_import(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib=Library(Path(d))
+            try:
+                ended(lib,1,100)
+                lib.enqueue("original","import",[])
+                resolve(lib,250)
+                self.assertEqual(lib.rows("select state from montages")[0][0],"waiting")
+                lib.change("update jobs set status='done'")
+                resolve(lib,251)
+                self.assertEqual(lib.rows("select state from montages")[0][0],"review")
+            finally:
+                lib.db.close()

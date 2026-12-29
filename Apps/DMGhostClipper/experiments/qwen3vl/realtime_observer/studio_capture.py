@@ -36,6 +36,14 @@ def saved_password(secret):
         return ""
 
 
+def expire_requests(lib,now):
+    # A stable Backtrack may be queued until the Aitum recording stops.
+    lib.change(
+        "update requests set status='expired' where status in ('unknown','accepted') and at<? "
+        "and not exists (select 1 from jobs where kind='import' and status in ('pending','running') "
+        "and instr(jobs.arg,requests.token)>0)",now-300)
+
+
 class Capture:
     def __init__(self, lib):
         self.lib = lib
@@ -221,10 +229,16 @@ class Capture:
             text=extract_ocr_text(self.worker.request(build_ocr_request(frame), timeout=5))
             self.no_signal = "NOSIGNAL" in "".join(text.upper().split())
             if self.no_signal:
+                self.watch.end_hits=0
                 self.plan = "Elgato sem sinal · deteção pausada"
                 self.tracker = Tracker()
                 return
-            transition = self.watch.observe(text,time.time())
+            from studio_matches import menu_context,play_tile,incompatible_screen
+            controls=""
+            if self.watch.detector.in_match and menu_context(text) and not incompatible_screen(text):
+                from studio_hud import read
+                controls=read(self.worker,play_tile(im))
+            transition = self.watch.observe(text,time.time(),controls)
             if transition:
                 event, start = transition
                 if event == "started":
@@ -346,10 +360,8 @@ class Capture:
         if self.recording is False:
             from studio_matches import resolve
             resolve(self.lib,time.time())
-        self.lib.change(
-            "update requests set status='expired' where status in ('unknown','accepted') and at<?",
-            time.time() - 300,
-        )
+        if self.recording is False:
+            expire_requests(self.lib,time.time())
         folders = {c["backtrack"]} if c["backtrack"] else set()
         if not self.recording:
             folders.add(c["recordings"])

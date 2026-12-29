@@ -302,7 +302,7 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
         self.fields[key]=var
         if options:
             w=tk.OptionMenu(line,var,*options)
-            w.configure(bg=FIELD,fg=WHITE,highlightthickness=0,relief="flat",width=13,font=FONT)
+            w.configure(bg=FIELD,fg=WHITE,highlightthickness=0,relief="flat",width=20 if key=="track" else 13,font=FONT)
             w["menu"].configure(bg=FIELD,fg=WHITE)
         else:
             w=tk.Entry(line,textvariable=var,bg=FIELD,fg=WHITE,insertbackground=WHITE,
@@ -340,7 +340,11 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
             button(row(self.panel),"Detetar e rever pausas",lambda:self.cut_review(False))
             button(row(self.panel),"Reutilizar com outro vídeo",self.replace_source)
             if self.tracks.get(c.path,0)>1:
-                f("track","Pista • áudio e legendas",c.track,list(range(1,self.tracks[c.path]+1)))
+                if self.tracks[c.path]==3:
+                    choices=["1 · Mistura + pistas","2 · Só microfone","3 · Só jogo"]
+                    f("track","Áudio a exportar",choices[c.track-1],choices)
+                else:
+                    f("track","Pista • áudio e legendas",c.track,list(range(1,self.tracks[c.path]+1)))
             f("denoise","Reduzir ruído","Sim" if c.denoise else "Não",["Sim","Não"])
             f("volume","Som  ·  0 – 300 %",c.volume)
             f("fade","Fade de imagem e som (s)",c.fade)
@@ -454,7 +458,9 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
                 obj=p if hasattr(p,k) else c
                 if k in ("fill","mirror","denoise","duck","interpolate","stabilize"):
                     val=v in ("Preencher","Sim")
-                elif k in ("fps","size","track","rotation"):
+                elif k=="track":
+                    val=int(str(v).split()[0])
+                elif k in ("fps","size","rotation"):
                     val=int(v)
                 elif k in ("animation","effect","easing","look","format","color","style","mask","transition","key","keycolor","back","resolution","quality"):
                     val=v

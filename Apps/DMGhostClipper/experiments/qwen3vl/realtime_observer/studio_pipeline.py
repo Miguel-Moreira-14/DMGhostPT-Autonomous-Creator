@@ -96,20 +96,23 @@ def quality(path, p):
         run("ffprobe", "-v", "error", "-show_streams", "-of", "json", path)
     )["streams"]
     v = next(x for x in streams if x["codec_type"] == "video")
-    a = next(x for x in streams if x["codec_type"] == "audio")
+    audio_streams = [x for x in streams if x["codec_type"] == "audio"]
     w, h, d, n = probe(path)
     fps = float(Fraction(v["avg_frame_rate"]))
     x, y = FORMATS[p.format] or probe(p.cuts[0].path)[:2]
     if p.format == "Original" and p.cuts[0].rotation in (90, 270):
         x, y = y, x
     ratio = (layers.SIZES[p.resolution] or min(x, y)) / min(x, y)
-    sync = max(abs(float(a[key]) - float(v[key])) for key in ("start_time", "duration"))
+    sync = max((abs(float(a[key]) - float(v[key])) for a in audio_streams
+                for key in ("start_time", "duration")), default=float("inf"))
+    from clip_render import separate_audio
+    expected_tracks = 3 if separate_audio(p.cuts, {c.path: probe(c.path) for c in p.cuts}) else 1
     if (
         (w, h) != (round(x * ratio / 2) * 2, round(y * ratio / 2) * 2)
         or abs(d - duration(p)) > 0.22
         or abs(fps - p.fps) > 0.2
         or sync > 0.18
-        or not n
+        or n != expected_tracks
     ):
         raise ValueError(f"QC · {w}×{h}, {fps} fps, {d}s, desvio {sync}s")
     return dict(
@@ -118,6 +121,7 @@ def quality(path, p):
         fps=fps,
         duration=d,
         av_delta=sync,
+        audio_tracks=n,
         sha256=digest(path),
         **inspect_media(path, p),
     )
@@ -331,7 +335,7 @@ class Pipeline:
             l.put(id, asset, pick)
             caps = []
             if dna["subtitles"] and media["audio"]:
-                caps = ai.captions(Cut(media["path"], pick.end, pick.start))
+                caps = ai.captions(Cut(media["path"], pick.end, pick.start, track=2 if media["audio"]==3 else 1))
             for format in ("9:16",):
                 l.checkpoint(asset)
                 p = self.engines.edit(c, dna, media, pick, format, caps)

@@ -56,6 +56,8 @@ class Capture:
         self.render_time = 0
         self.scan_time = 0
         self.no_signal = False
+        self.restore_buffer = False
+        self.restart_at = 0
         self.archive_scan = None
         self.archive_time = 0
         self.owned = False
@@ -80,7 +82,8 @@ class Capture:
         if command == "backtrack":
             return self.backtrack(c)
         self.ensure_vertical(c)
-        active = self.obs.get_aitum_status(*c["canvas"])["recording"]
+        state = self.obs.get_aitum_status(*c["canvas"])
+        active = state["recording"]
         if command=="StartRecord" and not active:
             reply = self.obs.start_aitum_recording(*c["canvas"])
         elif command=="StopRecord" and active and self.owned:
@@ -90,6 +93,11 @@ class Capture:
         if reply.get("success") is not True:
             raise ValueError("Aitum recusou a gravação")
         self.owned = command=="StartRecord"
+        if self.owned:
+            self.restore_buffer=bool(state.get("backtrack"))
+            self.restart_at=0
+        elif self.restore_buffer:
+            self.restart_at=time.monotonic()+2
         self.lib.log("Aitum vertical · "+command)
 
     @staticmethod
@@ -247,6 +255,12 @@ class Capture:
             try:
                 s = self.obs.get_aitum_status(*c["canvas"])
                 self.recording = s["recording"]
+                if self.restart_at and not self.recording and time.monotonic()>=self.restart_at:
+                    self.restart_at=0
+                    self.restore_buffer=False
+                    if not s.get("backtrack"):
+                        self.obs.start_aitum_backtrack(*c["canvas"])
+                        self.lib.log("A repor o Backtrack após a gravação vertical")
                 if not self.recording:
                     self.owned = False
                 self.status = "Aitum · " + ("a gravar" if self.recording else "Backtrack ativo" if s.get("backtrack") else "buffer inativo")

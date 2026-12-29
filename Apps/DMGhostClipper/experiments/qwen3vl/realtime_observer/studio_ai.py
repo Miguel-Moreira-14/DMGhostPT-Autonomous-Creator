@@ -162,6 +162,8 @@ class Providers:
                 cut.path,
                 "-t",
                 cut.duration,
+                "-map",
+                f"0:a:{cut.track-1}",
                 "-ac",
                 "1",
                 "-ar",
@@ -441,7 +443,7 @@ def sample(lib, asset, media, ai, stop=None):
                             ),
                         )
             if media["audio"] and ai.c["speech"] and ai.c.get("analyse_voice"):
-                voice_events(asset, lib, ai, path, start, span)
+                voice_events(asset, lib, ai, path, start, span, media["audio"])
             start += span
             lib.change("update jobs set checkpoint=? where id=?", start, asset)
     finally:
@@ -449,9 +451,9 @@ def sample(lib, asset, media, ai, stop=None):
             worker.close()
 
 
-def voice_events(asset, lib, ai, path, start, span):
+def voice_events(asset, lib, ai, path, start, span, audio_tracks=1):
     # Audio intentionally remains on the machine. Only local model calls here.
-    lines = ai.captions(Cut(path, start + span, start))
+    lines = ai.captions(Cut(path, start + span, start, track=2 if audio_tracks==3 else 1))
     for a, b, text in lines:
         if not text.strip():
             continue

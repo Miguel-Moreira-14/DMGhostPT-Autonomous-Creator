@@ -142,7 +142,17 @@ def dashboard(a):
     top.pack(fill="x",padx=12,pady=8)
     a.source_title=txt(top,"",10,FG,True)
     a.source_title.pack(side="left")
-    txt(top,"PRÉ-VISUALIZAÇÃO    /    16:9",8,MUTED,True).pack(side="right")
+    from studio_preview import MODES,show_preview
+    mode=ttk.Combobox(top,state="readonly",values=list(MODES),width=21)
+    mode.set(next(k for k,v in MODES.items() if v==a.player.mode))
+    def choose(_):
+        a.player.mode=MODES[mode.get()]
+        a.preview_mode.write_text(str(a.player.mode))
+    mode.bind("<<ComboboxSelected>>",choose)
+    mode.bind("<MouseWheel>",lambda e:"break")
+    mode.pack(side="right")
+    a.preview_info=txt(top,"",9,MUTED)
+    a.preview_info.pack(side="right",padx=8)
     a.screen=tk.Canvas(view,bg="#080c13",highlightthickness=0,cursor="hand2")
     a.screen.pack(fill="both",expand=True,padx=2)
     a.screen.bind("<Button-1>",lambda e:a.show_source())
@@ -163,6 +173,7 @@ def dashboard(a):
     a.dest=txt(actions,"",9,MUTED)
     a.dest.pack(side="right")
     paint(a)
+    show_preview(a)
 
 
 def open_folder(a):
@@ -186,8 +197,18 @@ def paint(a):
     screen=a.screen
     w,h=screen.winfo_width(),screen.winfo_height()
     if w>10 and h>10:
+        player=a.player
+        text=player.status or (f"Até {player.rate} FPS" if player.rate else "")
+        a.preview_info.configure(text=text[:31])
+        if player.rate and player.ready and player.target:
+            if player.rate==60:
+                screen.delete("all")
+            screen.after(300,lambda:paint(a))
+            return
         screen.delete("all")
-        if a.preview_frame and "sem sinal" not in a.status.lower():
+        if not player.mode or not player.guard.limit:
+            screen.create_text(w//2,h//2,text="Pré-visualização desligada",font=("Segoe UI",14,"bold"),fill=FG)
+        elif a.preview_frame and not player.ready and "sem sinal" not in a.status.lower():
             im=Image.open(io.BytesIO(a.preview_frame))
             im.thumbnail((w,h))
             screen.photo=ImageTk.PhotoImage(im)
@@ -217,6 +238,8 @@ def update_home(a,c):
         state="disabled" if (a.recording and not a.owned) or a.recording is None else "normal")
     a.clip_btn.configure(text=f'Guardar últimos {c["buffer_seconds"]} s',state="normal" if a.buffer else "disabled")
     a.feedback.config(text=a.notice or "O Backtrack guarda os segundos anteriores em formato vertical.")
+    if a.player.streaming or a.player.recording or a.recording or a.player.guard.limit<60:
+        a.dest.config(text="Novos trabalhos de edição em espera")
     a.hint.config(text=("Liga a consola ou o PC de jogo. A deteção retoma quando chegar imagem." if "sem sinal" in a.status.lower()
         else "Carrega na imagem para ampliar e verificar o HUD." if active else a.status))
 
@@ -525,6 +548,10 @@ def save(a):
 
 
 def describe(obj,kind):
+    if "audio" in obj and "duration" in obj and "path" in obj:
+        tracks = ("Mistura · Microfone · Jogo" if obj["audio"]==3 else
+                  "1 pista de áudio" if obj["audio"]==1 else f'{obj["audio"]} pistas de áudio')
+        return f'{clock(obj["duration"])}   ·   {tracks}'
     if kind=="CandidateQueue":
         return f'{WORDS.get(obj["status"],obj["status"])}  ·  {obj["candidate"]["score"]} pontos'
     if kind=="HudState":

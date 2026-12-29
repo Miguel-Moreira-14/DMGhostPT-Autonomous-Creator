@@ -98,6 +98,13 @@ class App(tk.Tk):
         self.runtime()
         self.stop = threading.Event()
         self.commands = queue.Queue()
+        from studio_preview import Preview
+        self.player=Preview(self.lib.home,self.stop)
+        self.preview_mode=self.lib.home/"data"/"preview-mode.txt"
+        if self.preview_mode.is_file():
+            saved=self.preview_mode.read_text().strip()
+            if saved in ("0","15","30","60"):
+                self.player.mode=int(saved)
         self.preview_frame = None
         self.status = "A iniciar"
         self.threads = []
@@ -134,7 +141,7 @@ class App(tk.Tk):
         self.restore_gc = gc.isenabled()
         gc.disable()
         if live:
-            for fn in (self.observe, self.process):
+            for fn in (self.observe, self.process,self.player.run):
                 t = threading.Thread(target=fn, daemon=True)
                 t.start()
                 self.threads.append(t)
@@ -204,6 +211,8 @@ class App(tk.Tk):
                 try:
                     c = l.settings()["Configurações"]
                     cap.poll(c)
+                    self.player.url=c["obs"]
+                    self.player.source=c["live_source"]
                     self.recording,self.owned=cap.recording,cap.owned
                     if cap.obs and time.monotonic()-last_sources>5:
                         last_sources=time.monotonic()
@@ -227,12 +236,14 @@ class App(tk.Tk):
                         self.notice={"StartRecord":"Gravação pedida.","StopRecord":"Paragem pedida.","backtrack":"Backtrack pedido. Verifica a pasta de clips."}.get(action,"")
                     try:
                         cap.live(c)
+                        self.player.ready=bool(cap.preview and not cap.no_signal and c["source_confirmed"])
                     finally:
                         self.preview_frame = cap.preview
                     if time.time() - backup > 86400:
                         l.backup()
                         backup = time.time()
                 except Exception as e:
+                    self.player.ready=False
                     self.status = str(e)
                     self.notice = str(e)[:95]
                     if last != self.status:
@@ -248,6 +259,9 @@ class App(tk.Tk):
         try:
             while not self.stop.is_set():
                 try:
+                    if self.player.streaming or self.player.recording or self.recording or self.player.guard.limit<60:
+                        self.stop.wait(1)
+                        continue
                     if not l.step(pipe.handlers):
                         self.stop.wait(2)
                 except Exception as exc:
@@ -289,6 +303,7 @@ class App(tk.Tk):
             if not messagebox.askyesno(TITLE,"Há alterações por guardar. Queres sair sem as guardar?"):
                 return
         self.dirty_check=False
+        self.player.target=None
         self.page = name
         self.snapshot = None
         gc.collect()

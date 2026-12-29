@@ -226,6 +226,24 @@ class Project:
                        for i,(a,b,text) in enumerate(self.lines(),1))
 
 
+def separate_audio(cuts, info):
+    # Explicit solo exports must never carry a muted microphone on another track.
+    return any(info[c.path][3] == 3 for c in cuts) and all(c.track == 1 for c in cuts)
+
+
+def join_stems(graph, cuts):
+    """Match the video cut boundaries including speed changes and crossfades."""
+    for track in (2, 3):
+        current = f"stem{track}_0"
+        for i in range(1, len(cuts)):
+            out = f"joined{track}_{i}"
+            overlap = fx.overlap(cuts, i-1)
+            effect = f"acrossfade=d={overlap}" if overlap else "concat=n=2:v=0:a=1"
+            graph.append(f"[{current}][stem{track}_{i}]{effect}[{out}]")
+            current = out
+        graph.append(f"[{current}]anull[isolated{track}]")
+
+
 class Job:
     def __init__(self):
         self.cancelled=threading.Event()
@@ -359,6 +377,7 @@ class Job:
         args=["ffmpeg","-v","error","-nostdin","-filter_complex_threads","3"]
         graph=[]
         extra=[]
+        stems = not preview and target is not None and separate_audio(project.cuts, info)
         for i,c in enumerate(project.cuts):
             args+=["-ss",str(c.start),"-t",str(c.end-c.start),"-threads","2","-protocol_whitelist","file,pipe","-i",c.path]
             scale="increase" if c.fill else "decrease"
@@ -393,6 +412,13 @@ class Job:
             graph.append(src+",".join(vf+["settb=AVTB","setpts=PTS-STARTPTS"])+f"[v{i}]")
             audio=f"[{i}:a:{c.track-1}]" if info[c.path][3] else f"anullsrc=r=48000:cl=stereo:d={c.end-c.start},"
             graph.append(audio+",".join(af)+f"[a{i}]")
+            if stems:
+                for track in (2, 3):
+                    stream = (f"[{i}:a:{track-1}]" if info[c.path][3] == 3 else
+                              f"anullsrc=r=48000:cl=stereo:d={c.end-c.start},")
+                    graph.append(stream+",".join(af)+f"[stem{track}_{i}]")
+        if stems:
+            join_stems(graph,project.cuts)
         for entry in extra:
             args.extend(entry)
         fx.join(graph,project.cuts)
@@ -405,6 +431,11 @@ class Job:
         (Path(tmp)/"filters.txt").write_text(";".join(graph),"utf8")
         args+=["-/filter_complex","filters.txt","-map","[sub]" if srt else f"[{video}]",
                    "-map",f"[{audio}]"]
+        if stems:
+            args += ["-map","[isolated2]","-map","[isolated3]"]
+            for idx, name in enumerate(("Mistura","Streamplify","Jogo PS")):
+                args += [f"-metadata:s:a:{idx}",f"handler_name={name}",
+                         f"-disposition:a:{idx}","default" if idx==0 else "0"]
         if target is None:
             return self.stream(args,tmp,w,h,fps)
         args+=["-c:v","libx264","-threads","4",

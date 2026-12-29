@@ -498,18 +498,30 @@ class Library:
         clips = ""
         if c["archive_root"]:
             role, clips = locate(p, c["archive_root"], role)
-            from studio_archive import daily_recording, safe_directory, DAY
+            from studio_archive import daily_recording, game_paths, DAY
             if (role == "backtrack" and h > w and DAY.fullmatch(p.parent.name)
                     and p.parent.parent == Path(c["archive_root"]).resolve()
                     and daily_recording(p, d)):
                 role = "game"
-                clips = str(safe_directory(p.parent.parent, p.parent / p.stem[-8:] / "Clips"))
+                target,folder=game_paths(p)
+                unchanged()
+                # Windows rename never replaces a conflicting destination.
+                p.rename(target)
+                try:
+                    self.change("delete from files where path=? and mtime=?",path,mtime)
+                except Exception:
+                    target.rename(p)
+                    raise
+                path,p,clips=str(target),target,str(folder)
         media = MediaAsset(path, d, w, h, a, role, path, clips)
         self.put(asset, asset, media)
         if not Path(self.get(asset)["path"]).exists():
             self.change(
                 "update items set payload=? where id=?", dump(asdict(media)), asset
             )
+        if clips:
+            self.change("insert or replace into files values(?,?,?,?,?)",
+                        path,size,mtime,time.time(),asset)
         # Index only. Analysis is enqueued by studio_matches.decide.
         self.change(
             "update files set asset=? where path=? and mtime=?", asset, path, mtime

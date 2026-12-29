@@ -1,4 +1,4 @@
-"""Direct OBS input. Original files are always indexed in place. All names use local wall time."""
+"""Direct OBS input. Group closed Aitum recordings without copying video. All names use local wall time."""
 
 import re
 from datetime import datetime
@@ -72,6 +72,23 @@ def classify(p, kind, settings):
     ):
         return "backtrack"
     return "game"
+
+
+def game_paths(path):
+    """Use a same-volume rename only after confirming a complete daily recording."""
+    day=path.parent
+    if not DAY.fullmatch(day.name) or not re.fullmatch(r"Backtrack-\d\d-\d\d-\d\d",path.stem,re.I):
+        raise ValueError("Nome de gravação inesperado")
+    clock=path.stem[-8:]
+    folder=day/clock
+    for part in (folder,folder/"Clips"):
+        if part.is_symlink() or part.is_junction():
+            raise ValueError("Pasta de partida redirecionada")
+    clips=safe_directory(day,folder/"Clips")
+    target=folder/f"Original-{day.name}_{clock}{path.suffix}"
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(f"Já existe uma gravação em {target}")
+    return target,clips
 
 
 def daily_recording(path, duration):

@@ -150,6 +150,24 @@ class ArchiveTests(unittest.TestCase):
         asset=lib.ingest([str(p),st.st_mtime_ns,st.st_size,"backtrack"])
         self.assertEqual(lib.get(asset)["role"],"game")
         self.assertEqual(lib.get(asset)["clips"],str(day/"21-02-13"/"Clips"))
+        original=day/"21-02-13"/"Original-2026-12-27_21-02-13.mp4"
+        self.assertFalse(p.exists())
+        self.assertEqual(Path(lib.get(asset)["path"]),original)
+        self.assertEqual(digest(original),asset)
+        self.assertEqual(len(list(day.rglob("*.mp4"))),1)
+        lib.scan(original.parent,0)
+        self.assertFalse(lib.rows("select 1 from jobs where kind='import'"))
+
+    def test_recording_collision(self):
+        from studio_archive import game_paths
+        day=day_folder(self.root,datetime(2026,12,27))
+        p=day/"Backtrack-21-02-13.mp4"
+        p.touch()
+        dest,_=game_paths(p)
+        dest.write_bytes(b"existing")
+        with self.assertRaises(FileExistsError):
+            game_paths(p)
+        self.assertEqual(dest.read_bytes(),b"existing")
         self.assertTrue(p.exists())
 
     def test_backtrack(self):

@@ -458,6 +458,11 @@ class App(tk.Tk):
                 if a == "PublishedPackage":
                     a = "Aprovado" if r["approved"] else "Em revisão"
                 summary=ui.describe(obj,a)
+                if r["type"]=="PublishedPackage":
+                    qc=obj.get("qc",{})
+                    w,h=qc.get("width"),qc.get("height")
+                    if w and h and w*16==h*9:
+                        summary=f"Vertical 9:16 · {w} × {h} · {summary}"
                 if r["type"]=="MediaAsset":
                     requests=l.rows("select state,stage from montages where asset=?",r["id"])
                     if requests:

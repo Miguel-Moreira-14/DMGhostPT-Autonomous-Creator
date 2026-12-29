@@ -429,6 +429,8 @@ class Pipeline:
                                      cache,asset,"SpeechCache",1,dump(cut.captions))
             cuts.append(cut)
         w,h=media["width"],media["height"]
+        if self.combat_only and w*16!=h*9:
+            raise ValueError("Escolhe a gravação vertical 9:16 do Aitum para a montagem.")
         fmt="9:16" if w*16==h*9 else "16:9" if w*9==h*16 else "Original"
         project=Project(cuts,fmt,c["fps"],resolution=c["resolution"] if fmt!="Original" else "Projeto")
         stage(f"A renderizar · {len(cuts)} momentos · {duration(project):.1f} s")

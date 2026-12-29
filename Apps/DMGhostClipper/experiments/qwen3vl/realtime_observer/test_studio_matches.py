@@ -25,6 +25,31 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(dict(self.lib.rows("select token,status from requests")),
                          {"DMG-first":"accepted","DMG-second":"expired"})
 
+    def test_results_with_network_overlay(self):
+        w=MatchWatch()
+        w.start=2
+        w.detector.in_match=True
+        stats="PACKET LOSS 20 KILLS 10.50 E/D RATIO DAMAGE CONTRACTS WINSTREAKS"
+        for t in (10,11):
+            self.assertIsNone(w.observe("SPECTATING "+stats,t))
+        self.assertIsNone(w.observe(stats,12))
+        self.assertEqual(w.observe(stats,13),("ended",2))
+        self.assertIsNone(w.observe(stats,14))
+
+    def test_stop_resets_match_once(self):
+        from studio_capture import Capture
+        cap=Capture(self.lib)
+        cap.watch.start=10
+        cap.watch.detector.in_match=True
+        cap.recording_stopped()
+        cap.recording_stopped()
+        self.assertFalse(cap.watch.detector.in_match)
+        self.assertIsNotNone(cap.dashboard_state()["end"])
+        self.assertEqual(len(self.lib.rows("select * from montages")),1)
+        for t in (21,22,23):
+            cap.watch.observe(HELICOPTER_DEPLOYMENT,t)
+        self.assertEqual(cap.watch.start,23)
+
     def media(self,key):
         f=self.root/(key+".mp4")
         f.touch()

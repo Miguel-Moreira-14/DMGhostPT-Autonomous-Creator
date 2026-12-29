@@ -77,6 +77,17 @@ class Capture:
         self.archive_time = 0
         self.owned = False
 
+    def recording_stopped(self):
+        # A manual stop must not leave the old clock and HUD tracker running.
+        self.auto_record=False
+        if self.watch.detector.in_match and self.watch.start is not None:
+            self.watch.detector.force_end("RECORDING STOPPED")
+            self.watch.end_hits=0
+            self.finished_at=time.time()
+            self.activity_event("Fim de jogo","ok")
+            from studio_matches import ended
+            ended(self.lib,self.watch.start,self.finished_at)
+
     def activity_event(self, label, tone="info"):
         self.activity = ((time.time(),label,tone),) + self.activity[:7]
 
@@ -137,6 +148,8 @@ class Capture:
             self.restart_at=0
         elif self.restore_buffer:
             self.restart_at=time.monotonic()+2
+        if command=="StopRecord":
+            self.recording_stopped()
         self.lib.log("Aitum vertical · "+command)
 
     @staticmethod
@@ -244,6 +257,8 @@ class Capture:
                 if event == "started":
                     self.finished_at = None
                     self.moment_count = 0
+                    self.tracker=Tracker()
+                    self.last_signal.clear()
                     self.activity_event("Jogo iniciado","ok")
                 if event == "started" and not self.recording:
                     self.command("StartRecord",c)
@@ -336,6 +351,8 @@ class Capture:
                 self.obs.connect()
             try:
                 s = self.obs.get_aitum_status(*c["canvas"])
+                if self.owned and self.recording is True and s["recording"] is False:
+                    self.recording_stopped()
                 self.recording = s["recording"]
                 if self.restart_at and not self.recording and time.monotonic()>=self.restart_at:
                     self.restart_at=0

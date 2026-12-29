@@ -374,7 +374,7 @@ class Pipeline:
         picks = editorial(picks,events,observations,matches,media["duration"],profile)
         from studio_editorial import combat_cuts
         if self.combat_only:
-            picks = combat_cuts(picks,observations)
+            picks = combat_cuts(picks,observations,matches)
         selected = montage_order(picks,req["budget"])
         if not selected:
             raise ValueError("Sem momentos confirmados. Revê o original na biblioteca.")

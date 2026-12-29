@@ -114,7 +114,7 @@ def native_moments(media, live, config):
     return editorial([],events,[],[],duration,config)
 
 
-def combat_cuts(picks, observations):
+def combat_cuts(picks, observations, matches=()):
     """Keep only fights anchored to confirmed kills. Budget is a ceiling."""
     import re
     result=[]
@@ -126,7 +126,10 @@ def combat_cuts(picks, observations):
             continue
         first=min(e["at"] for e in hits)
         last=max(e["at"] for e in hits)
-        start=max(pick.start,first-4.5)
+        # Extend the old lead by two seconds, even for long bursts near
+        # the edge of a candidate. Never cross a match boundary.
+        floor=next((m.start for m in matches if m.start<=first<m.end),0)
+        start=max(floor,max(pick.start,first-4.5)-2.0)
         end=min(pick.end,last+1.6)
         if first-start<.5 or end-last<.35:
             continue

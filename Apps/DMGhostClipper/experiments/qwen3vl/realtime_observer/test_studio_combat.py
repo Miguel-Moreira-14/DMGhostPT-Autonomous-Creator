@@ -26,7 +26,15 @@ class CombatTests(unittest.TestCase):
         real=HighlightCandidate(4,16,30,"",self.cards())
         self.assertFalse(combat_cuts([real],[dict(at=10,text="WARM UP")]))
         cut=combat_cuts([real],[])[0]
-        self.assertEqual((cut.start,cut.end),(5.5,15.6))
+        self.assertEqual((cut.start,cut.end),(3.5,15.6))
+
+    def test_long_burst_lead_respects_match_start(self):
+        from types import SimpleNamespace
+        pick=HighlightCandidate(7,16,30,"",self.cards())
+        cut=combat_cuts([pick],[])[0]
+        self.assertEqual((cut.start,cut.end),(5,15.6))
+        match=SimpleNamespace(start=6,end=19)
+        self.assertEqual(combat_cuts([pick],[],[match])[0].start,6)
 
     def test_spectator(self):
         self.assertFalse(list(recorded_cards([dict(at=t,text="SPECTATING 4TH KILL") for t in (1,2)])))

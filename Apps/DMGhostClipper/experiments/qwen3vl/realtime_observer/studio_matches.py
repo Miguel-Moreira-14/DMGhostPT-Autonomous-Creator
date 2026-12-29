@@ -5,6 +5,18 @@ from pathlib import Path
 from match_lifecycle import MatchLifecycleDetector, match_signal
 
 
+def results_screen(text):
+    """Match results can retain the network overlay during automatic requeue."""
+    s=" ".join(text.upper().split())
+    if re.search(r"KILLCAM|SPECTATING|SELECT CLASS|REDEPLOY",s):
+        return False
+    stats=(re.search(r"\b\d{1,3} KILLS\b",s) and "E/D RATIO" in s and
+           "WINSTR" in s and ("DAMAGE" in s or "CONTRACT" in s))
+    placement=(re.search(r"\b\d{1,3}(ST|ND|RD|TH) PLACE\b",s) and
+               "SCOREBOARD" in s and re.search(r"MATCH SU[A-Z]{4,7}",s))
+    return bool(stats or placement)
+
+
 def menu_context(text):
     """Only request the extra OCR pass on likely home screens."""
     return bool(re.search(r"\b(?:WARZ[O0]NE?|INVITE PLAYER|VIEW ALL FRIENDS|PLAYER LIST|XP BOOST|CHALLENGES|SQUAD.FIL|CAMOS)\b",text,re.I))
@@ -43,15 +55,18 @@ class MatchWatch:
         self.end_hits = 0
 
     def observe(self, text, utc, controls=""):
-        if self.detector.in_match and incompatible_screen(text+" "+controls):
+        results=results_screen(text)
+        if not self.detector.in_match and results:
+            return
+        if self.detector.in_match and not results and incompatible_screen(text+" "+controls):
             self.end_hits = 0
             return
-        if self.detector.in_match and (match_signal(text)[0] == "end" or idle_controls(text,controls)):
+        if self.detector.in_match and (results or match_signal(text)[0] == "end" or idle_controls(text,controls)):
             self.end_hits += 1
             if self.end_hits < 2:
                 return
             self.end_hits = 0
-            change = self.detector.force_end("WARZONE MAIN MENU")
+            change = self.detector.force_end("MATCH RESULTS" if results else "WARZONE MAIN MENU")
         else:
             self.end_hits = 0
             change = self.detector.observe(text)

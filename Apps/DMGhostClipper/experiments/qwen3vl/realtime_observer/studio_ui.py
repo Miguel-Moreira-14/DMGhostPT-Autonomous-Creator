@@ -248,7 +248,7 @@ def update_match(a):
     title,detail,color=match_display(state,now,time.monotonic())
     start=state.get("start")
     elapsed=max(0,int((state.get("end") or now)-start)) if start else 0
-    timer=f"{elapsed//60:02d}:{elapsed%60:02d}" if start and (not state["end"] or title=="Fim de jogo") else "– – : – –"
+    timer=f"{elapsed//60:02d}:{elapsed%60:02d}" if start and not state["end"] else "00:00"
     events=state.get("events",())
     key=(title,detail,color,timer,events)
     if getattr(a,"last_match_view",None)==key:

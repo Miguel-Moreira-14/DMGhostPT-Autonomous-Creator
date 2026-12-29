@@ -106,6 +106,7 @@ class App(tk.Tk):
             if saved in ("0","15","30","60"):
                 self.player.mode=int(saved)
         self.preview_frame = None
+        self.match_state = {}
         self.status = "A iniciar"
         self.threads = []
         self.page = ""
@@ -239,11 +240,13 @@ class App(tk.Tk):
                         self.player.ready=bool(cap.preview and not cap.no_signal and c["source_confirmed"])
                     finally:
                         self.preview_frame = cap.preview
+                        self.match_state = cap.dashboard_state()
                     if time.time() - backup > 86400:
                         l.backup()
                         backup = time.time()
                 except Exception as e:
                     self.player.ready=False
+                    self.match_state = dict(cap.dashboard_state(),fault=True)
                     self.status = str(e)
                     self.notice = str(e)[:95]
                     if last != self.status:

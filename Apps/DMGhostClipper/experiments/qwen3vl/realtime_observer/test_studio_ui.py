@@ -57,3 +57,40 @@ class Interface(unittest.TestCase):
             finally:
                 app.close()
         self.assertEqual(gc.isenabled(), prior)
+
+class LivePanel(unittest.TestCase):
+    def test_match_states(self):
+        from studio_ui import match_display
+        from studio_capture import Capture
+        from unittest.mock import Mock
+        cap=Capture(Mock())
+        cap.plan="HUD horizontal ativo"
+        state=cap.dashboard_state()
+        def title(**changes):
+            return match_display(dict(state,**changes),100, state["updated"])[0]
+        self.assertEqual(title(),"À espera de jogo")
+        self.assertEqual(title(signal=False),"Sem sinal da Elgato")
+        self.assertEqual(title(start=98),"Jogo iniciado")
+        self.assertEqual(title(start=60),"Jogo em curso")
+        self.assertEqual(title(start=60,checking=True),"A confirmar o fim")
+        self.assertEqual(title(start=60,due=state["updated"]+5),"Momento detetado")
+        self.assertEqual(title(start=60,end=99),"Fim de jogo")
+        self.assertEqual(title(start=60,end=65),"À espera de jogo")
+        self.assertEqual(title(start=60,fault=True),"Deteção em pausa")
+
+    def test_verified_only(self):
+        from studio_capture import Capture
+        from unittest.mock import Mock
+        cap=Capture(Mock())
+        cap.awaiting_files["abc"]=1
+        cap.lib.rows.return_value=[("accepted",)]
+        cap.check_replays()
+        self.assertFalse(cap.activity)
+        cap.lib.rows.return_value=[("verified",)]
+        cap.check_replays()
+        cap.check_replays()
+        self.assertEqual([x[1] for x in cap.activity],["Backtrack guardado"])
+        cap.awaiting_files["xyz"]=2
+        cap.lib.rows.return_value=[("expired",)]
+        cap.check_replays()
+        self.assertEqual(cap.activity[0][1],"Ficheiro por confirmar")

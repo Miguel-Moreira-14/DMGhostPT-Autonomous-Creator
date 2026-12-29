@@ -199,6 +199,104 @@ def header(a,page):
             b.pack(side="right",padx=(5,0))
 
 
+def match_display(state, now, clock):
+    if not state:
+        return "A ligar ao OBS","A iniciar a deteção",GOLD
+    if state.get("fault") or clock-state["updated"]>8:
+        return "Deteção em pausa","Verifica o aviso no rodapé",GOLD
+    if not state["signal"]:
+        return "Sem sinal da Elgato","À espera da imagem do jogo",GOLD
+    if "pausado" in state["plan"] or "Confirma" in state["plan"]:
+        return "Deteção em pausa","Confirma a fonte no OBS",GOLD
+    count=state["moments"]
+    total=f"{count} momento" + ("" if count==1 else "s")
+    if state["end"] and 0<=now-state["end"]<30:
+        return "Fim de jogo",total+" · partida terminada",GREEN
+    if state["due"] is not None:
+        left=max(0,int(state["due"]-clock+.99))
+        return "Momento detetado",f"Pedido de Backtrack em {left} s",GOLD
+    if state["events"]:
+        at,label,tone=state["events"][0]
+        if now-at<5 and label!="Fim de jogo":
+            if label=="Backtrack pedido":
+                return label,"A aguardar o ficheiro",GOLD
+            if label=="Backtrack guardado":
+                return label,"Ficheiro verificado",GREEN
+            if tone=="warn":
+                return label,"Verifica o Aitum e o disco",GOLD
+    if state["start"] and not state["end"]:
+        if state["checking"]:
+            return "A confirmar o fim",total,GOLD
+        if "repetição" in state["plan"]:
+            return "Jogo em curso","Menu ou repetição · pausa",GOLD
+        if state["waiting"]:
+            return "Jogo em curso","A verificar Backtracks",GREEN
+        return ("Jogo iniciado" if now-state["start"]<6 else "Jogo em curso"),total+" detetado"+("" if count==1 else "s"),GREEN
+    return "À espera de jogo","A procurar o início da partida",MUTED
+
+
+def update_match(a):
+    state=a.match_state
+    now=time.time()
+    title,detail,color=match_display(state,now,time.monotonic())
+    start=state.get("start")
+    elapsed=max(0,int((state.get("end") or now)-start)) if start else 0
+    timer=f"{elapsed//60:02d}:{elapsed%60:02d}" if start and (not state["end"] or title=="Fim de jogo") else "– – : – –"
+    events=state.get("events",())
+    key=(title,detail,color,timer,events)
+    if getattr(a,"last_match_view",None)==key:
+        return
+    a.last_match_view=key
+    a.match_title.config(text=title,fg=color)
+    a.match_detail.config(text=detail)
+    a.match_time.config(text=timer)
+    for i,(stamp,line) in enumerate(a.match_rows):
+        if i<len(events):
+            at,label,tone=events[i]
+            stamp.config(text=time.strftime("%H:%M:%S",time.localtime(at)))
+            line.config(text=label,fg={"ok":GREEN,"moment":FG,"warn":GOLD}.get(tone,MUTED))
+        else:
+            stamp.config(text="")
+            line.config(text="Sem eventos ainda" if not i else "",fg=MUTED)
+
+
+def match_panel(a,panel):
+    box=tk.Frame(panel,bg=CARD,padx=10,pady=8)
+    box.pack(fill="x",pady=(0,10))
+    head=tk.Frame(box,bg=CARD)
+    head.pack(fill="x")
+    txt(head,"PARTIDA",9,MUTED,True).pack(side="left")
+    a.match_time=txt(head,"",10,FG,True)
+    a.match_time.pack(side="right")
+    a.match_title=txt(box,"",13,FG,True)
+    a.match_title.pack(fill="x",pady=(3,0))
+    a.match_detail=txt(box,"",9,MUTED)
+    a.match_detail.pack(fill="x")
+    a.last_match_view=None
+
+
+def activity_panel(a,panel):
+    history=tk.Frame(panel,bg=PANEL)
+    history.pack(fill="both",expand=True,pady=(8,0))
+    heading=txt(history,"ATIVIDADE RECENTE",9,MUTED,True)
+    def fit_history(event):
+        if event.height<88:
+            heading.pack_forget()
+        elif not heading.winfo_manager():
+            heading.pack(before=a.match_rows[0][0].master,fill="x",pady=(2,4))
+    history.bind("<Configure>",fit_history)
+    a.match_rows=[]
+    for _ in range(6):
+        row=tk.Frame(history,bg=PANEL)
+        row.pack(fill="x",pady=2)
+        stamp=txt(row,"",9,MUTED)
+        stamp.pack(side="left",padx=(0,7))
+        line=txt(row,"",9,FG)
+        line.pack(side="left")
+        a.match_rows.append((stamp,line))
+    update_match(a)
+
+
 def dashboard(a):
     parent=a.content
     box=tk.Frame(parent,bg=BG)
@@ -206,23 +304,25 @@ def dashboard(a):
     panel=tk.Frame(box,bg=PANEL,width=266,padx=16,pady=14)
     panel.pack(side="right",fill="y",padx=(14,0))
     panel.pack_propagate(False)
-    txt(panel,"CONTROLOS",9,MUTED,True).pack(fill="x")
+    match_panel(a,panel)
     a.record_btn=btn(panel,"Iniciar gravação",lambda:send(a,"StopRecord" if a.recording else "StartRecord"),True)
-    a.record_btn.pack(fill="x",pady=(13,8))
+    a.record_btn.pack(fill="x",pady=(0,6))
     a.clip_btn=btn(panel,"Guardar Backtrack",lambda:send(a,"backtrack"))
     a.clip_btn.pack(fill="x")
     a.feedback=txt(panel,"",9,MUTED,wraplength=230)
-    a.feedback.pack(fill="x",pady=(6,12))
+    a.feedback_anchor=tk.Frame(panel,bg=PANEL,height=4)
+    a.feedback_anchor.pack(fill="x")
     tk.Frame(panel,bg=LINE,height=1).pack(fill="x")
     a.lights=[]
     for name in ("OBS","Deteção","Backtrack"):
         r=tk.Frame(panel,bg=PANEL)
-        r.pack(fill="x",pady=(12,0))
+        r.pack(fill="x",pady=(5,0))
         txt(r,name,10,FG,True).pack(side="left")
         light=txt(r,"",10,MUTED)
         light.pack(side="right")
         a.lights.append(light)
     btn(panel,"Definições de gravação",lambda:a.show("Configurações")).pack(side="bottom",fill="x",pady=(6,0))
+    activity_panel(a,panel)
     view=tk.Frame(box,bg=PANEL)
     view.pack(fill="both",expand=True)
     top=tk.Frame(view,bg=PANEL)
@@ -281,6 +381,7 @@ def send(a,command):
 def paint(a):
     if a.page!="Dashboard" or a.stop.is_set():
         return
+    update_match(a)
     screen=a.screen
     w,h=screen.winfo_width(),screen.winfo_height()
     if w>10 and h>10:
@@ -324,7 +425,12 @@ def update_home(a,c):
     a.record_btn.configure(text="Parar gravação" if a.recording else "Iniciar gravação",
         state="disabled" if (a.recording and not a.owned) or a.recording is None else "normal")
     a.clip_btn.configure(text=f'Guardar últimos {c["buffer_seconds"]} s',state="normal" if a.buffer else "disabled")
-    a.feedback.config(text=a.notice or "O Backtrack guarda os segundos anteriores em formato vertical.")
+    if a.notice:
+        a.feedback.config(text=a.notice)
+        if not a.feedback.winfo_manager():
+            a.feedback.pack(before=a.feedback_anchor,fill="x",pady=(3,0))
+    else:
+        a.feedback.pack_forget()
     if a.player.streaming or a.player.recording or a.recording or a.player.guard.limit<60:
         a.dest.config(text="Novos trabalhos de edição em espera")
     a.hint.config(text=("Liga a consola ou o PC de jogo. A deteção retoma quando chegar imagem." if "sem sinal" in a.status.lower()

@@ -41,6 +41,10 @@ class Capture:
         self.lib = lib
         from studio_matches import MatchWatch
         self.watch = MatchWatch()
+        self.activity = ()
+        self.awaiting_files = {}
+        self.moment_count = 0
+        self.finished_at = None
         self.auto_record = False
         self.obs = None
         self.status = "A ligar"
@@ -64,6 +68,29 @@ class Capture:
         self.archive_scan = None
         self.archive_time = 0
         self.owned = False
+
+    def activity_event(self, label, tone="info"):
+        self.activity = ((time.time(),label,tone),) + self.activity[:7]
+
+    def check_replays(self):
+        for token in tuple(self.awaiting_files):
+            rows=self.lib.rows("select status from requests where token=?",token)
+            if not rows:
+                continue
+            status=rows[0][0]
+            if status=="verified":
+                self.activity_event("Backtrack guardado","ok")
+                del self.awaiting_files[token]
+            elif status=="expired":
+                self.activity_event("Ficheiro por confirmar","warn")
+                del self.awaiting_files[token]
+
+    def dashboard_state(self):
+        return dict(start=self.watch.start,end=self.finished_at,events=self.activity,
+                    moments=self.moment_count,signal=not self.no_signal,
+                    plan=self.plan,checking=bool(self.watch.end_hits),
+                    due=min((i["due"] for i in self.pending),default=None),
+                    waiting=len(self.awaiting_files),updated=time.monotonic())
 
     def command(self, command, c):
         if not self.obs:
@@ -158,6 +185,8 @@ class Capture:
                     item["status"]="pedido enviado · verificar ficheiro"
                 except Exception as exc:
                     item["status"]="sem gravação · Aitum indisponível · "+str(exc)
+            if not item.get("token"):
+                self.activity_event("Backtrack não guardado","warn")
             self.log_candidate(item)
             ai = self.lib.settings()["IA"]
             if ai["multimodal"] or ai["vision"]:
@@ -198,12 +227,18 @@ class Capture:
             transition = self.watch.observe(text,time.time())
             if transition:
                 event, start = transition
+                if event == "started":
+                    self.finished_at = None
+                    self.moment_count = 0
+                    self.activity_event("Jogo iniciado","ok")
                 if event == "started" and not self.recording:
                     self.command("StartRecord",c)
                     self.auto_record = True
                 elif event == "ended":
                     from studio_matches import ended
-                    ended(self.lib,start,time.time())
+                    self.finished_at=time.time()
+                    self.activity_event("Fim de jogo","ok")
+                    ended(self.lib,start,self.finished_at)
                     if self.owned and self.auto_record:
                         for item in self.pending:
                             item.update(due=time.monotonic(),review=True)
@@ -249,6 +284,11 @@ class Capture:
             item.update(due=latest,review=True)
         self.log_candidate(item)
         self.pending.append(item)
+        self.moment_count+=1
+        name={"elimination":"Eliminação","double_kill":"Baixa dupla","triple_kill":"Baixa tripla",
+              "quad_kill":"Baixa quádrupla","multi_kill":"Várias baixas","squad_wipe":"Equipa eliminada",
+              "victory":"Vitória"}.get(key,"Momento")
+        self.activity_event(name+" · detetado" if name=="Momento" else name,"moment")
         self.flush_pending(c,time.monotonic())
 
     def close(self):
@@ -301,6 +341,8 @@ class Capture:
         if time.monotonic()-self.scan_time<2:
             return
         self.scan_time=time.monotonic()
+        if self.awaiting_files:
+            self.check_replays()
         if self.recording is False:
             from studio_matches import resolve
             resolve(self.lib,time.time())
@@ -354,4 +396,9 @@ class Capture:
         self.lib.log(token + " · " + status)
         if status=="rejected":
             raise ValueError("Backtrack recusado")
+        self.awaiting_files[token]=time.time()
+        if status=="accepted":
+            self.activity_event("Backtrack pedido")
+        else:
+            self.activity_event("Pedido por confirmar","warn")
         return token

@@ -119,11 +119,16 @@ class ArchiveTests(unittest.TestCase):
         while l.step(pipe.handlers):
             pass
         self.assertFalse(l.rows("select error from jobs where status='failed'"))
+        self.assertFalse(list((game / "Clips").glob("*/video.mp4")))
+        from studio_matches import manual,decide
+        decide(l,manual(l,digest(vertical))["id"],"queued")
+        while l.step(pipe.handlers):
+            pass
         self.assertEqual(len(list((game / "Clips").glob("*/video.mp4"))), 1)
         for t in (10, 15):
             for folder, role in dated_folders(self.root):
                 l.scan(folder, 2, t, role)
-        self.assertEqual(len(l.rows("select * from jobs")), 5)
+        self.assertEqual(len(l.rows("select * from jobs")), 4)
         self.assertEqual(l.get(a)["clips"], str(game / "Clips"))
 
     def test_aitum_daily_recording(self):

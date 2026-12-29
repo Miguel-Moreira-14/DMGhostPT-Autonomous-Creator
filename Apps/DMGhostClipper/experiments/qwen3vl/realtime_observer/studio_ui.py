@@ -41,6 +41,93 @@ def txt(p, text="", size=10, color=FG, bold=False, **kw):
                     font=("Segoe UI",size,"bold" if bold else "normal"),**kw)
 
 
+
+
+def montage_prompt(app, row):
+    from studio_matches import decide
+    from clip_editor import Editor
+    if getattr(app,"montage_window",None) and app.montage_window.winfo_exists():
+        app.montage_window.lift()
+        return
+    lib = app.lib
+    win = app.montage_window = tk.Toplevel(app)
+    win.title("DMGhostPT · Montagem")
+    win.configure(bg=PANEL,padx=24,pady=22)
+    win.resizable(False,False)
+    win.transient(app)
+    def line(text, size=11, color=FG):
+        tk.Label(win,text=text,wraplength=520,justify="left",bg=PANEL,fg=color,
+                 font=("Segoe UI",size,"bold" if size>12 else "normal")).pack(anchor="w",pady=5)
+    line("DMGhostPT   /   WARZONE",10,RED)
+    state=row["state"]
+    if state=="review":
+        line("Confirmar gravação",17)
+        line("Não foi possível identificar uma única gravação vertical. Seleciona o original em Gravações e escolhe Criar edição.")
+        def review():
+            lib.change("update montages set state='manual' where id=?",row["id"])
+            win.destroy()
+            app.show("Gravações")
+        btn(win,"Ver gravações",review,True).pack(anchor="w")
+        win.protocol("WM_DELETE_WINDOW",review)
+        return
+    asset=row["asset"]
+    media=lib.get(asset)
+    if state=="ready":
+        line("Montagem pronta para revisão",17)
+        pack=lib.get(row["project"]+":package")
+        line(f'{Path(media["path"]).name}   ·   {pack["qc"]["duration"]:.1f} s')
+        def close():
+            lib.change("update montages set notified=1 where id=?",row["id"])
+            win.destroy()
+        def preview(edit):
+            path=lib.get(row["project"])["path"] if edit else pack["path"]
+            editor=Editor(app,[media["path"]])
+            if edit:
+                editor.open_project(path)
+            else:
+                editor.add([path])
+            close()
+        bar=tk.Frame(win,bg=PANEL)
+        bar.pack(pady=(15,0))
+        for title,fn in [("Ver montagem",lambda:preview(False)),("Editar cortes",lambda:preview(True)),("Fechar",close)]:
+            btn(bar,title,fn,title=="Ver montagem").pack(side="left",padx=3)
+        win.protocol("WM_DELETE_WINDOW",close)
+        return
+    if state not in ("pending","later","declined"):
+        line(row["stage"] or "Na fila",15)
+        line("Consulta a fila de processamento para ver o progresso ou repetir uma tarefa que falhou.")
+        return
+    line("PARTIDA TERMINADA!" if row["started"] else "Criar montagem",18)
+    line(f'{Path(media["path"]).name}   ·   {media["width"]} × {media["height"]}',10,MUTED)
+    line("A gravação está disponível. Queres que o DMGhostPT Creator analise esta gravação e prepare uma montagem automática com os melhores momentos?")
+    line("Duração máxima",10,MUTED)
+    seconds=tk.IntVar(win,value=row["budget"])
+    bar=tk.Frame(win,bg=PANEL)
+    bar.pack(anchor="w")
+    for n in (15,30,60,90):
+        tk.Radiobutton(bar,text=f"{n} s",variable=seconds,value=n,indicatoron=False,
+                       bg=CARD,fg=FG,selectcolor=RED,relief="flat",padx=16,pady=6).pack(side="left",padx=3)
+    def answer(value):
+        decide(lib,row["id"],value,seconds.get())
+        win.destroy()
+        if value=="queued":
+            app.show("Fila de processamento")
+    bar=tk.Frame(win,bg=PANEL)
+    bar.pack(pady=(20,0))
+    for title,value in [("CRIAR EDIÇÃO","queued"),("MAIS TARDE","later"),("NÃO, OBRIGADO","declined")]:
+        btn(bar,title,lambda v=value:answer(v),value=="queued").pack(side="left",padx=3)
+    win.protocol("WM_DELETE_WINDOW",lambda:answer("later"))
+
+
+def check_montages(app):
+    if getattr(app,"montage_window",None) and app.montage_window.winfo_exists():
+        return
+    rows=app.lib.rows("""select * from montages where state in ('pending','review')
+        or (state='ready' and notified=0) order by rowid limit 1""")
+    if rows:
+        montage_prompt(app,rows[0])
+
+
 def btn(p, title, action, primary=False):
     bg=RED if primary else CARD
     b=tk.Button(p,text=title,command=action,bg=bg,fg=FG,activebackground="#982338" if primary else LINE,

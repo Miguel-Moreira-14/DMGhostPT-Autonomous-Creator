@@ -294,6 +294,7 @@ class App(tk.Tk):
         try:
             if not self.stop.is_set():
                 self.refresh()
+                ui.check_montages(self)
                 gc.collect(1)
         finally:
             self.timer = self.after(2500, self.tick)
@@ -321,6 +322,7 @@ class App(tk.Tk):
         bar.pack(fill="x",pady=(0,12))
         if name in ("Gravações","Biblioteca"):
             button(bar,"Importar vídeo",self.import_media,True)
+            button(bar,"Criar edição",self.create_montage)
         first=len(bar.winfo_children())
         if name in PAGES:
             button(bar, "Abrir no editor", self.editor)
@@ -408,7 +410,7 @@ class App(tk.Tk):
         if page in PAGES:
             typ = PAGES[page]
             for r in l.rows(
-                "select * from items where type=coalesce(?,type) and type!='Observation' order by rowid desc",
+                "select * from items where type=coalesce(?,type) and type not in ('Observation','SpeechCache') order by rowid desc",
                 typ,
             ):
                 obj = json.loads(r["payload"])
@@ -418,6 +420,12 @@ class App(tk.Tk):
                 if a == "PublishedPackage":
                     a = "Aprovado" if r["approved"] else "Em revisão"
                 summary=ui.describe(obj,a)
+                if r["type"]=="MediaAsset":
+                    requests=l.rows("select state,stage from montages where asset=?",r["id"])
+                    if requests:
+                        state,stage=requests[0]
+                        summary={"later":"Mais tarde · Criar edição","pending":"Aguarda confirmação",
+                                 "declined":"Recusada","ready":"Pronta para revisão"}.get(state,stage or "Na fila")
                 data[r["id"]]=(ui.WORDS.get(a,a),Path(obj.get("path","")).name or ui.WORDS.get(obj.get("kind"),"Sessão"),
                                summary,dict(asset=r["asset"],**obj))
         elif page == "Fila de processamento":
@@ -488,6 +496,10 @@ class App(tk.Tk):
         if not self.tree.selection():
             raise ValueError("Seleciona uma linha.")
         return self.tree.selection()[0]
+
+    def create_montage(self):
+        from studio_matches import manual
+        ui.montage_prompt(self,manual(self.lib,self.selected()))
 
     def show_kills(self):
         from studio_hud import kill_summary, eligible

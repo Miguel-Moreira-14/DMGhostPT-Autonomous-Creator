@@ -39,6 +39,9 @@ def saved_password(secret):
 class Capture:
     def __init__(self, lib):
         self.lib = lib
+        from studio_matches import MatchWatch
+        self.watch = MatchWatch()
+        self.auto_record = False
         self.obs = None
         self.status = "A ligar"
         self.url = None
@@ -92,6 +95,7 @@ class Capture:
             raise ValueError("Gravação já ativa ou não iniciada nesta sessão")
         if reply.get("success") is not True:
             raise ValueError("Aitum recusou a gravação")
+        self.auto_record = False
         self.owned = command=="StartRecord"
         if self.owned:
             self.restore_buffer=bool(state.get("backtrack"))
@@ -142,10 +146,14 @@ class Capture:
             if now<item["due"]:
                 continue
             self.pending.remove(item)
-            if now-item["start"]>item["buffer"]:
+            # A full pre-roll may have expired while the kill itself is still buffered.
+            if now-item.get("at",item["start"])>=item["buffer"]:
                 item["status"]="perdido por buffer"
             else:
                 try:
+                    if now-item["start"]>item["buffer"]:
+                        item["review"]=True
+                        item["short_preroll"]=True
                     item["token"]=self.backtrack(c)
                     item["status"]="pedido enviado · verificar ficheiro"
                 except Exception as exc:
@@ -187,6 +195,21 @@ class Capture:
                 self.plan = "Elgato sem sinal · deteção pausada"
                 self.tracker = Tracker()
                 return
+            transition = self.watch.observe(text,time.time())
+            if transition:
+                event, start = transition
+                if event == "started" and not self.recording:
+                    self.command("StartRecord",c)
+                    self.auto_record = True
+                elif event == "ended":
+                    from studio_matches import ended
+                    ended(self.lib,start,time.time())
+                    if self.owned and self.auto_record:
+                        for item in self.pending:
+                            item.update(due=time.monotonic(),review=True)
+                        self.flush_pending(c,time.monotonic())
+                        self.command("StopRecord",c)
+                    self.auto_record = False
             self.blocked = any(x in text.upper() for x in ("KILLCAM","SPECTATING","ENEMY VICTORY","LOBBY","WARM UP"))
             if "LOBBY" in text.upper() or "ENEMY VICTORY" in text.upper():
                 self.tracker=Tracker()
@@ -221,6 +244,9 @@ class Capture:
             mode=c.get("mode"), source=c["live_source"], canvas=c["canvas"],
             margins=[before,after],ordinals=[h["ordinal"] for h in self.tracker.confirmed],
             timeline_end=now, sync_samples=list(offsets))
+        latest=t+max(0,c["buffer_seconds"]-2)
+        if item["due"]>latest:
+            item.update(due=latest,review=True)
         self.log_candidate(item)
         self.pending.append(item)
         self.flush_pending(c,time.monotonic())
@@ -275,6 +301,9 @@ class Capture:
         if time.monotonic()-self.scan_time<2:
             return
         self.scan_time=time.monotonic()
+        if self.recording is False:
+            from studio_matches import resolve
+            resolve(self.lib,time.time())
         self.lib.change(
             "update requests set status='expired' where status in ('unknown','accepted') and at<?",
             time.time() - 300,

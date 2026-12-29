@@ -177,8 +177,14 @@ class Project:
     quality: str="Alta"
     duck: bool=False
     highlights: dict=field(default_factory=dict)
+    subtitle_font: str="Arial"
+    subtitle_outline: float=2.5
+    subtitle_position: str="Automática"
 
     def validate(self):
+        if self.subtitle_font not in ("Arial","Segoe UI","Impact","Verdana") or self.subtitle_position not in ("Automática","Alta","Média","Baixa"):
+            raise ValueError("Estilo de legendas inválido")
+        check(self.subtitle_outline,0,8)
         if not self.cuts:
             raise ValueError("Adiciona pelo menos um vídeo.")
         if self.format not in FORMATS or self.color not in COLORS or self.fps not in (24,30,60):
@@ -299,7 +305,8 @@ class Job:
             self.run([str(python),"-B",str(WORKER),str(model),"voice.wav","speech.json"]+(["--words"] if words else []),tmp)
             rows=json.loads((Path(tmp)/"speech.json").read_text("utf8"))["segments"]
             if words:
-                rows=[word for row in rows for word in row.get("words",[])]
+                rows=[word for row in rows if row.get("no_speech_prob",0)<.5
+                      and row.get("avg_logprob",0)>-1 for word in row.get("words",[])]
             return [[round(c.start+r["start"],3),min(c.end,round(c.start+r["end"],3)),r["text"]]
                     for r in rows if r["text"] and r["start"]<min(c.end-c.start,r["end"])-.01]
 

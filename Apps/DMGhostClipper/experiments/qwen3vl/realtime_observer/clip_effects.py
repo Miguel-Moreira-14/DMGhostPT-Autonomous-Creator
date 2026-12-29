@@ -77,6 +77,7 @@ def stamp(t):
 
 
 def animated(project,color,w,h):
+    margin={"Alta":510,"Média":320,"Baixa":70,"Automática":142 if h>w else 85}[project.subtitle_position]
     header=f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {round(720*w/h)}
@@ -85,7 +86,7 @@ WrapStyle: 0
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Main,Arial,{int(project.size*2)},{color},&H00ffffff,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,16,16,70,1
+Style: Main,{project.subtitle_font},{int(project.size*2)},{color},&H00ffffff,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{project.subtitle_outline},1,2,16,16,{margin},1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """

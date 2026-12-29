@@ -117,6 +117,8 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
         label(tools,"  |  ")
         for text,tab in (("Recorte IA","FUNDO"),("Legendas IA","LEGENDAS"),("Efeitos","IMAGEM"),("Transições","TRANSIÇÃO"),("Formato","SAÍDA")):
             button(tools,text,lambda t=tab:self.change_tab(t))
+        if hasattr(parent,"lib"):
+            button(tools,"Momentos",self.montage_moments)
         button(tools,"Atalhos",self.shortcuts,side="right")
         main=tk.Frame(self,bg=BG)
         main.pack(fill="both",expand=True,padx=10)
@@ -212,6 +214,39 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
     def from_library(self):
         if self.library.curselection():
             self.add([self.paths[self.library.curselection()[0]]])
+
+    def montage_moments(self):
+        import json
+        if not self.cut or not self.apply():
+            return
+        path=self.cut.path
+        rows=self.master.lib.rows("""select q.payload from items q join items m on q.asset=m.id
+            where q.type='CandidateQueue' and json_extract(m.payload,'$.path')=? order by q.rowid""",path)
+        if not rows:
+            self.note("Abre o projeto da montagem para consultar os momentos.")
+            return
+        choices=[json.loads(r[0])["candidate"] for r in rows]
+        window=tk.Toplevel(self,bg=PANEL)
+        window.title("Momentos · DMGhostPT")
+        box=tk.Listbox(window,width=80,height=14,bg=BG,fg=WHITE,font=FONT,selectbackground=RED)
+        box.pack(padx=12,pady=12)
+        for choice in choices:
+            used=any(c.path==path and c.start<choice["end"] and c.end>choice["start"] for c in self.project.cuts)
+            box.insert("end",f'{"Na montagem" if used else "Disponível"}   {choice["start"]:.1f} – {choice["end"]:.1f} s   {choice["reason"]}')
+        def insert():
+            if not box.curselection() or not self.apply():
+                return
+            item=choices[box.curselection()[0]]
+            if any(c.path==path and c.start<item["end"] and c.end>item["start"] for c in self.project.cuts):
+                return messagebox.showinfo("Momentos","Este intervalo já está na montagem.",parent=window)
+            self.record()
+            cut=Cut(path,item["end"],item["start"],fade=.08,style="Realce")
+            self.index=next((i for i,c in enumerate(self.project.cuts) if c.start>cut.start),len(self.project.cuts))
+            self.project.cuts.insert(self.index,cut)
+            self.layer_index=None
+            self.refresh()
+            window.destroy()
+        button(window,"Adicionar à montagem",insert,RED)
 
     def add(self,paths):
         if not self.apply():
@@ -381,6 +416,9 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
             line=row(self.panel)
             button(line,"+ Texto no cursor",self.add_text)
             button(line,"Cortar por texto",lambda:self.cut_review(True))
+            f("subtitle_font","Fonte",p.subtitle_font,("Arial","Segoe UI","Impact","Verdana"))
+            f("subtitle_position","Posição",p.subtitle_position,("Automática","Alta","Média","Baixa"))
+            f("subtitle_outline","Contorno · 0 a 8",p.subtitle_outline)
             f("color","Cor global",p.color,COLORS)
             f("size","Tamanho  ·  10 – 32",p.size)
         else:
@@ -462,7 +500,7 @@ class Editor(Highlights,Tools,Timeline,Motion,tk.Toplevel):
                     val=int(str(v).split()[0])
                 elif k in ("fps","size","rotation"):
                     val=int(v)
-                elif k in ("animation","effect","easing","look","format","color","style","mask","transition","key","keycolor","back","resolution","quality"):
+                elif k in ("subtitle_font","subtitle_position","animation","effect","easing","look","format","color","style","mask","transition","key","keycolor","back","resolution","quality"):
                     val=v
                 else:
                     val=number(v)

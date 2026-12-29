@@ -148,7 +148,15 @@ def run_analysis(video, folder):
         l.enqueue("source", "import", [str(video), s.st_mtime_ns, s.st_size])
         p = Pipeline(l)
         start = time.monotonic()
-        while l.step(p.handlers):
+        from studio_matches import manual, decide
+        # The explicit CLI analysis command is the trial operator's confirmation.
+        while True:
+            if l.rows("select 1 from items where type='MediaAsset' and id=?",asset):
+                req=manual(l,asset)
+                if req["state"]=="later":
+                    decide(l,req["id"],"queued",meta["length"])
+            if not l.step(p.handlers):
+                break
             print(
                 [
                     tuple(r)

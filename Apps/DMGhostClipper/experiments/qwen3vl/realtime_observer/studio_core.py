@@ -245,6 +245,9 @@ class Library:
                 dest.close()
         self.db.executescript("""
         pragma journal_mode=WAL;
+        create table if not exists montages(id text primary key,started real,ended real,
+            asset text unique,partner text,shift real default 0,state text,budget int default 60,
+            project text,stage text,notified int default 0);
         create table if not exists items(id text primary key,asset text,type text,v int,payload text,approved int default 0);
         create index if not exists byasset on items(asset,type);
         create table if not exists jobs(id text primary key,kind text,arg text,status text default 'pending',error text default '',checkpoint real default 0);
@@ -507,7 +510,7 @@ class Library:
             self.change(
                 "update items set payload=? where id=?", dump(asdict(media)), asset
             )
-        self.enqueue(asset, "analyse", asset)
+        # Index only. Analysis is enqueued by studio_matches.decide.
         self.change(
             "update files set asset=? where path=? and mtime=?", asset, path, mtime
         )

@@ -41,6 +41,7 @@ class PreviewTests(unittest.TestCase):
         cap.obs.stop_aitum_recording.return_value={"success":True}
         from pathlib import Path
         cap.lib.home=Path(".")
+        cap.lib.rows.return_value=[]
         cfg=dict(obs="ws://127.0.0.1:4455",canvas=[1080,1920],recordings="",backtrack="")
         cap.url=(cfg["obs"],None)
         cap.command("StartRecord",cfg)

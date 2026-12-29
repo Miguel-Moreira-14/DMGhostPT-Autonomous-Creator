@@ -90,6 +90,22 @@ def inspect_media(path, p):
     return dict(luma=levels, warnings=warnings)
 
 
+def montage_checks(path,p):
+    # Decode the entire file. Isolated black frames at intentional fades are expected.
+    result=subprocess.run(["ffmpeg","-v","info","-nostdin","-xerror","-i",str(path),
+        "-map","0:v:0","-map","0:a?","-vf","blackdetect=d=0.45:pix_th=0.06",
+        "-f","null","-"],capture_output=True,creationflags=FLAGS,timeout=900)
+    if result.returncode or b"black_start:" in result.stderr:
+        raise ValueError("Falha de descodificação ou imagem preta prolongada. Revê os cortes.")
+    if any(a.end>b.start+.001 for a,b in zip(p.cuts,p.cuts[1:])):
+        raise ValueError("Segmentos repetidos ou fora de ordem")
+    if len(p.cuts)>1 and any(c.fade<=0 for c in p.cuts):
+        raise ValueError("Falta suavizar o áudio entre cortes")
+    for start,end,text in p.lines():
+        if not 0<=start<end<=duration(p)+.001:
+            raise ValueError("Legenda fora da timeline")
+
+
 def quality(path, p):
     verify(path)
     streams = json.loads(
@@ -293,26 +309,20 @@ class Pipeline:
         dna = settings["Content DNA"]
         if digest(media["path"]) != asset:
             raise ValueError("Fonte alterada")
-        if media.get("height",0)>media.get("width",0):
-            from studio_editorial import native_moments
-            live = [json.loads(r[0]) for r in l.rows(
-                "select payload from items where type='LiveCandidate' and asset='live'")]
-            picks = native_moments(media, live, c)
-            if not picks:
-                l.log("Aitum · original disponível no editor, sem eventos sincronizados")
-                return
-            from studio_hud import persist_queue
-            for i, pick in enumerate(persist_queue(l,asset,picks,c,settings["IA"])):
-                key = asset+"-native-"+str(i)
-                l.put(key,asset,pick)
-                if pick.start == 0 and pick.end == media["duration"]:
-                    l.log("Backtrack completo · original disponível sem duplicação")
-                    continue
-                project = self.engines.edit(c,dna,media,pick,"9:16",[])
-                self.queue(asset,key,project,settings)
+        requests = l.rows("select * from montages where asset=? and state='queued'",asset)
+        if not requests:
+            l.log("Sem autorização para montagem · " + asset)
             return
-        ai = self.engines.providers(settings["IA"])
-        self.engines.observe(l, asset, media, ai, self.stop)
+        req = requests[0]
+        def stage(name):
+            l.checkpoint(asset)
+            l.change("update montages set stage=? where asset=?",name,asset)
+        stage("A analisar")
+        source = l.get(req["partner"]) if req["partner"] else media
+        if req["partner"] and digest(source["path"]) != req["partner"]:
+            raise ValueError("Gravação horizontal alterada")
+        ai = self.engines.providers(dict(settings["IA"],allow_cloud_text=False))
+        self.engines.observe(l,asset,source,ai,self.stop)
 
         l.checkpoint(asset)
 
@@ -327,39 +337,68 @@ class Pipeline:
             ]
 
         observations = read("Observation")
-        matches = list(self.engines.matches(observations, media["duration"]))
-        from studio_hud import record_states
+        stage("A selecionar momentos")
+        from studio_hud import record_states, eligible
+        from studio_editorial import native_moments, editorial, montage_order
         record_states(l,asset,observations)
-        for i, m in enumerate(matches):
-            l.put(asset + ":m" + str(i), asset, m)
+        events = eligible(read("CombatEvent"),observations)
+        shift = req["shift"]
+        if shift:
+            events = [dict(e,at=e["at"]+shift) for e in events
+                      if 0<=e["at"]+shift<media["duration"]]
+            observations = [dict(o,at=o["at"]+shift) for o in observations]
+        if media["height"]>media["width"] and not req["partner"]:
+            live = [json.loads(r[0]) for r in l.rows("select payload from items where type='LiveCandidate'")]
+            native = native_moments(media,live,c)
+            events.extend(e for pick in native for e in pick.events if e["source"]=="HUD ordinal")
+        matches = list(self.engines.matches(observations,media["duration"]))
+        for i,m in enumerate(matches):
+            l.put(asset+":m"+str(i),asset,m)
         weights = dict(settings["IA"]["weights"])
-        if c.get("mode") == "Resurgence":
+        if c.get("mode")=="Resurgence":
             weights.setdefault("squad_wipe",42)
-        events = read("CombatEvent")
-        from studio_hud import eligible
-        events = eligible(events,observations)
-        picks = self.engines.select(
-            events,
-            media["duration"],
-            c["duration"],
-            max(len(events),c["limit"]),
-            matches,
-            weights,
-            settings["IA"]["dedup_seconds"],
-            **({"profile":c} if self.engines.select is direct else {}),
-        )
-        if self.engines.select is direct:
-            from studio_editorial import editorial
-            picks = editorial(picks, events, observations, matches, media["duration"], c)
-        from studio_hud import persist_queue
-        picks = persist_queue(l,asset,picks,c,settings["IA"])
-        if not picks:
-            l.log("Sem sinais suficientes · " + media["path"], "warning")
-        for i, pick in enumerate(picks):
-            l.checkpoint(asset)
-            id = asset + "-" + str(i)
-            l.put(id, asset, pick)
-        l.log("Análise horizontal concluída · para exportar, usa o original vertical do Aitum")
+        length = 12 if req["budget"]>=30 else 15
+        profile = dict(c,duration=length,event_margins={})
+        picks = self.engines.select(events,media["duration"],length,max(1,len(events)),
+            matches,weights,settings["IA"]["dedup_seconds"],
+            **({"profile":profile} if self.engines.select is direct else {}))
+        picks = editorial(picks,events,observations,matches,media["duration"],profile)
+        selected = montage_order(picks,req["budget"])
+        if not selected:
+            raise ValueError("Sem momentos confirmados. Revê o original na biblioteca.")
+        stage("A construir montagem")
+        for i,pick in enumerate(picks):
+            payload=dict(rank=i,candidate=asdict(pick),status="selected" if pick in selected else "pending")
+            l.change("insert or replace into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+                     f"{asset}:rank:{i}",asset,"CandidateQueue",1,dump(payload))
+        cuts=[]
+        for i,pick in enumerate(selected):
+            l.put(asset+"-montage-"+str(i),asset,pick)
+            cut=Cut(media["path"],pick.end,pick.start,fade=.08,style="Realce")
+            if dna["subtitles"] and media["audio"] and settings["IA"]["speech"]:
+                stage(f"A transcrever {i+1}/{len(selected)}")
+                cache=f"{asset}:speech:{pick.start}:{pick.end}"
+                rows=l.rows("select payload from items where id=?",cache)
+                if rows:
+                    cut.captions=json.loads(rows[0][0])
+                else:
+                    voice=copy.copy(cut)
+                    voice.track=2 if media["audio"]==3 else 1
+                    try:
+                        cut.captions=(Job().transcribe(voice,words=True)
+                            if settings["IA"]["speech"]=="faster-whisper-base" else ai.captions(voice))
+                    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
+                        l.log("Sem legendas · "+str(exc),"warning")
+                    else:
+                        l.change("insert or ignore into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+                                 cache,asset,"SpeechCache",1,dump(cut.captions))
+            cuts.append(cut)
+        w,h=media["width"],media["height"]
+        fmt="9:16" if w*16==h*9 else "16:9" if w*9==h*16 else "Original"
+        project=Project(cuts,fmt,c["fps"],resolution=c["resolution"] if fmt!="Original" else "Projeto")
+        stage(f"A renderizar · {len(cuts)} momentos · {duration(project):.1f} s")
+        key=self.queue(asset,"",project,settings)
+        l.change("update montages set project=?,state='rendering' where asset=?",key,asset)
 
     def queue(self, asset, candidate, p, settings=None):
         p.validate()
@@ -396,6 +435,8 @@ class Pipeline:
             key, "render", dict(asdict(RenderJob(key, str(target))), options=options)
         )
 
+        return key
+
     def render(self, arg):
         l = self.l
         key = arg["project"]
@@ -403,6 +444,7 @@ class Pipeline:
             "select 1 from items where id=? and type='PublishedPackage'",
             key + ":package",
         ):
+            l.change("update montages set state='ready' where project=?",key)
             return
         folder = Path(arg["target"])
         folder.mkdir(exist_ok=True, parents=True)
@@ -454,9 +496,13 @@ class Pipeline:
                 tmp.unlink(missing_ok=True)
         else:
             qc = self.engines.check(path, p)
+        montage=l.rows("select id from montages where project=?",key)
+        if montage:
+            l.change("update montages set stage='Controlo de qualidade' where project=?",key)
+            montage_checks(path,p)
         if p.srt():
             atomic(folder / "captions.srt", p.srt())
-            if settings["IA"]["llm"]:
+            if not montage and settings["IA"]["llm"]:
                 for lang in dna.get("languages", ["pt-PT", "en"]):
                     try:
                         atomic(
@@ -488,6 +534,8 @@ class Pipeline:
         )
         with Image.open(cover) as im:
             im.verify()
+        if montage:
+            settings["IA"].update(llm="",allow_cloud_text=False)
         social = self.engines.prepare(
             kind, self.engines.providers(settings["IA"]), dna, l.log
         )
@@ -523,3 +571,4 @@ class Pipeline:
         package = PublishedPackage(str(path), platforms, social, qc)
         atomic(folder / "package.json", dump(asdict(package)))
         l.put(key + ":package", asset, package)
+        l.change("update montages set state='ready',stage='Pronta para revisão' where project=?",key)

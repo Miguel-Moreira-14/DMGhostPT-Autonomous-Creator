@@ -109,12 +109,8 @@ class Integration(unittest.TestCase):
                     ]
 
                 self.assertEqual(len(items("MediaAsset")), 1)
-                self.assertTrue(items("MatchSession")[0]["complete"])
-                self.assertIn("double_kill", [e["kind"] for e in items("CombatEvent")])
-                self.assertEqual(len(items("HighlightCandidate")), 1)
-                self.assertEqual(
-                    items("HighlightCandidate")[0]["events"][0]["kind"], "victory"
-                )
+                self.assertFalse(items("MatchSession"))
+                self.assertFalse(items("CombatEvent"))
                 self.assertFalse(items("PublishedPackage"))
                 self.assertFalse(items("EditProject"))
                 vertical = folder / (token + ".mkv")
@@ -127,6 +123,20 @@ class Integration(unittest.TestCase):
                 while lib.step(pipe.handlers):
                     pass
                 self.assertEqual(lib.rows("select status from requests")[0][0],"verified")
+                self.assertFalse(items("PublishedPackage"))
+                from studio_matches import manual,decide
+                req=manual(lib,native)
+                lib.change("update montages set partner=? where id=?",asset,req["id"])
+                decide(lib,req["id"],"queued")
+                while lib.step(pipe.handlers):
+                    pass
+                self.assertTrue(items("MatchSession")[0]["complete"])
+                self.assertIn("double_kill", [e["kind"] for e in items("CombatEvent")])
+                self.assertEqual(len(items("HighlightCandidate")), 1)
+                self.assertEqual(
+                    items("HighlightCandidate")[0]["events"][0]["kind"], "victory"
+                )
+
                 self.assertFalse(lib.rows("select error from jobs where status='failed'"))
                 self.assertEqual(
                     {x["qc"]["width"] for x in items("PublishedPackage")},

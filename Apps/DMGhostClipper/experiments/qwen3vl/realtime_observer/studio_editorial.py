@@ -97,5 +97,27 @@ def native_moments(media, live, config):
             continue
         t = item["utc"] - st.st_ctime - (item["timeline_end"]-item["at"]) + (item.get("offset") or 0)
         if 0 <= t < duration:
-            events.append(dict(at=t,kind=item["kind"],source="HUD ordinal",evidence="{}"))
+            events.append(dict(at=t,kind="elimination",source="HUD ordinal",evidence="{}",
+                               confidence=float(item["hit"].get("confidence",.8))))
     return editorial([],events,[],[],duration,config)
+
+
+def montage_order(picks, budget):
+    """Choose whole, non-overlapping fights, diversifying ties and preserving chronology."""
+    chosen, unused, seen = [], list(picks), {}
+    while unused:
+        def score(p):
+            kind = p.events[0]["kind"]
+            hud = sum(e.get("source")=="HUD ordinal" for e in p.events)
+            return p.score + 18*min(hud,3) - 12*seen.get(kind,0), -p.start
+        p = max(unused,key=score)
+        unused.remove(p)
+        if p.end-p.start > budget+.001 or any(p.start<q.end and q.start<p.end for q in chosen):
+            continue
+        if p.end-p.start < .5:
+            continue
+        chosen.append(p)
+        kind = p.events[0]["kind"]
+        seen[kind] = seen.get(kind,0)+1
+        budget -= p.end-p.start
+    return sorted(chosen,key=lambda p:p.start)

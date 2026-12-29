@@ -28,11 +28,9 @@ from studio_capture import Capture, protect
 from clip_editor import Editor
 
 TITLE = "DMGhostPT Autonomous Creator"
-BG = "#10141e"
-PANEL = "#1b2332"
-FG = "#f0f5ff"
-MUTED = "#a2b3ce"
-ACCENT = "#5de0b0"
+import studio_ui as ui
+from studio_ui import BG,PANEL,FG,MUTED
+ACCENT=ui.RED
 PAGES = {
     "Biblioteca": None,
     "Gravações": "MediaAsset",
@@ -56,20 +54,8 @@ NAV = [
 
 
 def button(parent, label, fn, primary=False):
-    b = tk.Button(
-        parent,
-        text=label,
-        command=fn,
-        bg=ACCENT if primary else PANEL,
-        fg=BG if primary else FG,
-        activebackground=MUTED,
-        relief="flat",
-        cursor="hand2",
-        font=("Segoe UI", 10, "bold"),
-        padx=11,
-        pady=7,
-    )
-    b.pack(side="left", padx=(0, 5))
+    b=ui.btn(parent,label,fn,primary)
+    b.pack(side="left",padx=(0,5))
     return b
 
 
@@ -94,8 +80,8 @@ class App(tk.Tk):
         if icon.is_file():
             self.iconbitmap(default=str(icon))
 
-        self.geometry("1240x780")
-        self.minsize(1000, 680)
+        self.geometry(f"{min(1360,self.winfo_screenwidth()-30)}x{min(860,self.winfo_screenheight()-70)}")
+        self.minsize(1020, 680)
         self.configure(bg=BG)
         self.lib = Library(home)
         self.lock = open(self.lib.home / "data/app.lock", "a+b")
@@ -117,26 +103,7 @@ class App(tk.Tk):
         self.threads = []
         self.page = ""
         self.buttons = {}
-        side = tk.Frame(self, bg=PANEL, padx=12, pady=12)
-        side.pack(side="left", fill="y")
-        label(side, "DMGhostPT", 19, ACCENT)
-        label(side, "AUTONOMOUS CREATOR", 9, MUTED)
-        for name in NAV:
-            b = tk.Button(
-                side,
-                text="AI Provider Manager" if name == "IA" else name,
-                command=lambda n=name: self.show(n),
-                anchor="w",
-                bg=PANEL,
-                fg=FG,
-                relief="flat",
-                font=("Segoe UI", 10),
-                padx=10,
-                pady=6,
-                cursor="hand2",
-            )
-            b.pack(fill="x")
-            self.buttons[name] = b
+        ui.sidebar(self,base)
         self.main = tk.Frame(self, bg=BG, padx=24, pady=15)
         self.main.pack(fill="both", expand=True)
         self.statusbar = label(self.main, "", 10, ACCENT)
@@ -154,9 +121,12 @@ class App(tk.Tk):
             font=("Segoe UI", 10),
         )
         style.configure(
-            "Treeview.Heading", background="#28354b", foreground=FG, relief="flat"
+            "Treeview.Heading", background=ui.CARD, foreground=FG, relief="flat"
         )
-        style.map("Treeview", background=[("selected", "#245969")])
+        style.map("Treeview", background=[("selected", "#6d192b")])
+        style.configure("TCombobox",fieldbackground=BG,foreground=FG,arrowcolor=FG,background=ui.CARD,padding=7,bordercolor=ui.LINE)
+        style.map("TCombobox",fieldbackground=[("readonly",BG)],foreground=[("readonly",FG)])
+        style.configure("Vertical.TScrollbar",background=ui.LINE,troughcolor=BG,bordercolor=BG,arrowcolor=MUTED)
         self.show("Dashboard")
         self.protocol("WM_DELETE_WINDOW", self.close)
         # Tk interpreters and Variables must be finalized on their owning thread.
@@ -227,18 +197,34 @@ class App(tk.Tk):
         l = Library(self.lib.home)
         cap = Capture(l)
         last = ""
+        last_sources = -100
         backup = time.time()
         try:
             while not self.stop.is_set():
                 try:
                     c = l.settings()["Configurações"]
                     cap.poll(c)
+                    self.recording,self.owned=cap.recording,cap.owned
+                    if cap.obs and time.monotonic()-last_sources>5:
+                        last_sources=time.monotonic()
+                        try:
+                            scene=cap.obs.request("GetCurrentProgramScene")["currentProgramSceneName"]
+                            items=cap.obs.request("GetSceneItemList",{"sceneName":scene})["sceneItems"]
+                            self.sources=[r["sourceName"] for r in items if r["sceneItemEnabled"]]+[scene]
+                        except Exception:
+                            self.sources=[]
+                    self.buffer="Backtrack ativo" in cap.status
+                    if cap.obs and self.recording:
+                        self.buffer=cap.obs.get_aitum_status(*c["canvas"]).get("backtrack",False)
                     self.status = cap.status+" · "+cap.plan
                     if last != self.status:
                         l.log("OBS · " + self.status)
                         last = self.status
                     if not self.commands.empty():
-                        cap.command(self.commands.get(), c)
+                        action=self.commands.get()
+                        self.notice=""
+                        cap.command(action,c)
+                        self.notice={"StartRecord":"Gravação pedida.","StopRecord":"Paragem pedida.","backtrack":"Backtrack pedido. Verifica a pasta de clips."}.get(action,"")
                     try:
                         cap.live(c)
                     finally:
@@ -248,6 +234,7 @@ class App(tk.Tk):
                         backup = time.time()
                 except Exception as e:
                     self.status = str(e)
+                    self.notice = str(e)[:95]
                     if last != self.status:
                         l.log(last := self.status, "error")
                 self.stop.wait(0.16 if c.get("live_source") and c.get("source_confirmed") else 2)
@@ -270,6 +257,9 @@ class App(tk.Tk):
             l.db.close()
 
     def close(self):
+        if getattr(self,"dirty_check",False) and self.form_changed() and not messagebox.askyesno(TITLE,"Fechar sem guardar as alterações?"):
+            return
+        self.dirty_check=False
         for w in self.winfo_children():
             if isinstance(w, Editor) and not w.close():
                 return
@@ -295,58 +285,28 @@ class App(tk.Tk):
             self.timer = self.after(2500, self.tick)
 
     def show(self, name):
+        if self.page in DEFAULTS and getattr(self,"dirty_check",False) and self.form_changed():
+            if not messagebox.askyesno(TITLE,"Há alterações por guardar. Queres sair sem as guardar?"):
+                return
+        self.dirty_check=False
         self.page = name
         self.snapshot = None
         gc.collect()
-        for n, b in self.buttons.items():
-            b.config(
-                bg="#2b4052" if n == name else PANEL, fg=ACCENT if n == name else FG
-            )
         for w in self.content.winfo_children():
             w.destroy()
-        label(self.content, "AI Provider Manager" if name == "IA" else name, 21)
-        bar = tk.Frame(self.content, bg=BG)
-        bar.pack(fill="x", pady=10)
+        ui.header(self,name)
+        if name=="Dashboard":
+            ui.dashboard(self)
+            self.refresh()
+            return
         if name in DEFAULTS:
-            button(bar, "Guardar", self.save, True)
-            if name == "IA":
-                from studio_ai import availability
-
-                button(
-                    bar,
-                    "Testar serviços locais",
-                    lambda: messagebox.showinfo(
-                        "Serviços locais",
-                        "\n".join(f"{k} · {v}" for k, v in availability().items()),
-                    ),
-                )
-            if name == "Configurações":
-                button(bar, "Pasta OBS", lambda: self.folder("recordings"))
-                button(bar, "Pasta Aitum", lambda: self.folder("backtrack"))
-                button(bar, "Senha OBS", self.secret)
-                button(bar, "Arranque Windows", self.startup)
-            helptext = {
-                "IA": "OCR do Windows • ollama ou llama.cpp • cpu / gpu • modelos vazios desativam inferência opcional",
-                "Content DNA": "Usa caminhos absolutos para elementos autorizados. A cor aplica-se à marca.",
-                "Configurações": "Duração 15 / 30 / 60 / 90 s     ·     24 / 30 / 60 fps     ·     cpu / amf",
-            }[name]
-            label(self.content, helptext, 10, MUTED)
             self.form(self.lib.settings()[name])
             return
-        if name in ("Dashboard", "Gravações", "Biblioteca"):
-            button(bar, "Importar gravação", self.import_media, True)
-            button(
-                bar,
-                "Pedir Backtrack",
-                lambda: (
-                    self.commands.put("backtrack"),
-                    self.show("Diagnóstico e logs"),
-                ),
-            )
-        if name == "Dashboard":
-            button(bar, "Ver fonte", self.show_source)
-            button(bar, "Gravar Aitum", lambda: self.commands.put("StartRecord"))
-            button(bar, "Parar gravação", lambda: self.commands.put("StopRecord"))
+        bar=tk.Frame(self.content,bg=BG)
+        bar.pack(fill="x",pady=(0,12))
+        if name in ("Gravações","Biblioteca"):
+            button(bar,"Importar vídeo",self.import_media,True)
+        first=len(bar.winfo_children())
         if name in PAGES:
             button(bar, "Abrir no editor", self.editor)
             button(bar, "Abrir pasta", self.reveal)
@@ -376,10 +336,7 @@ class App(tk.Tk):
             button(bar, "Backup", self.backup)
             button(bar, "Limpar cache antiga", self.clean)
             button(bar, "Medir armazenamento", self.usage)
-        if name == "Dashboard":
-            self.counts = label(self.content, "", 12)
-            self.models = label(self.content, "", 10, MUTED)
-            label(self.content, "Atividade recente", 12)
+        self.row_buttons=bar.winfo_children()[first:] if name!="Diagnóstico e logs" else []
         self.tree = ttk.Treeview(
             self.content,
             columns=("a", "b", "c"),
@@ -388,7 +345,7 @@ class App(tk.Tk):
             height=10,
         )
         for col, title, width in zip(
-            "abc", ("Estado / tipo", "Referência", "Resumo"), (145, 190, 420)
+            "abc", ("Tipo / estado", "Origem", "Descrição"), (145, 190, 420)
         ):
             self.tree.heading(col, text=title)
             self.tree.column(col, width=width, stretch=col == "c")
@@ -396,19 +353,20 @@ class App(tk.Tk):
         self.tree.configure(yscrollcommand=scroll.set)
         self.detail = tk.Text(
             self.content,
-            height=8,
-            bg=BG,
+            height=3,
+            bg=PANEL,
             fg=MUTED,
-            font=("Consolas", 10),
+            font=("Segoe UI", 10),
             relief="flat",
             wrap="word",
         )
         self.detail.pack(side="bottom", fill="x", pady=10)
         scroll.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
+        self.empty=ui.empty_view(self)
         self.tree.bind("<<TreeviewSelect>>", self.details)
         if name in PAGES:
-            self.tree.bind("<Double-1>", lambda e: self.editor())
+            self.tree.bind("<Double-1>", lambda e: self.editor() if self.tree.identify_row(e.y) else None)
         self.refresh()
 
     def refresh(self):
@@ -422,26 +380,16 @@ class App(tk.Tk):
                 storage = f" · {Path(archive).drive} {shutil.disk_usage(archive).free/1e9:.1f} GB"
             except OSError:
                 storage = " · Arquivo indisponível"
-        self.statusbar.config(
-            text=f"Observer   •   OBS {self.status[:75]}     |     {space:.1f} GB livres"
-            + storage
-            + ("   •   Fila suspensa" if space < c["Configurações"]["free_gb"] else ""),
-            fg=ACCENT if space >= c["Configurações"]["free_gb"] else "#ff976f",
-        )
-        page = self.page
+        self.statusbar.config(text=("●  "+self.status[:75]+storage+
+            ("    •    Fila suspensa por falta de espaço" if space<c["Configurações"]["free_gb"] else "")),
+            fg=ui.GOLD if "pausad" in self.status.lower() or "offline" in self.status.lower() else MUTED)
+        page=self.page
         if page in DEFAULTS:
             return
-        data = {}
-        if page == "Dashboard":
-            counts = dict(l.rows("select status,count(*) from jobs group by status"))
-            totals = dict(l.rows("select type,count(*) from items group by type"))
-            self.counts.config(
-                text=f"Gravações  {totals.get('MediaAsset',0)}     Pendentes  {counts.get('pending',0)}     Em curso  {counts.get('running',0)}     Prontos  {totals.get('PublishedPackage',0)}     Erros  {counts.get('failed',0)}"
-            )
-            ai = c["IA"]
-            self.models.config(
-                text=f"OCR {ai['ocr'] or 'desligado'}   ·   {ai['backend']} / {ai['multimodal'] or ai['vision'] or 'sem modelo visual'}   ·   Voz {ai['speech'] or 'desligada'}"
-            )
+        if page=="Dashboard":
+            ui.update_home(self,c["Configurações"])
+            return
+        data={}
         if page in PAGES:
             typ = PAGES[page]
             for r in l.rows(
@@ -454,32 +402,15 @@ class App(tk.Tk):
                     a = "Backtrack" if obj.get("role") == "backtrack" else "Gravação"
                 if a == "PublishedPackage":
                     a = "Aprovado" if r["approved"] else "Em revisão"
-                summary = (
-                    (
-                        str(obj.get("kind",obj.get("state","HUD"))) + " · " + str(obj.get("status",obj.get("review",obj.get("at","pending"))))
-                        if "evidence" in obj
-                        else ""
-                    )
-                    or (f'{obj["status"]} · {obj["candidate"]["reason"]}' if a=="CandidateQueue" else "")
-                    or obj.get("reason")
-                    or obj.get("kind")
-                    or Path(obj.get("path", "")).name
-                    or dump(obj)
-                )
-                if "platforms" in obj:
-                    summary = " · ".join(obj["platforms"])
-                data[r["id"]] = (
-                    a,
-                    r["asset"][:16],
-                    summary,
-                    dict(asset=r["asset"], **obj),
-                )
+                summary=ui.describe(obj,a)
+                data[r["id"]]=(ui.WORDS.get(a,a),Path(obj.get("path","")).name or ui.WORDS.get(obj.get("kind"),"Sessão"),
+                               summary,dict(asset=r["asset"],**obj))
         elif page == "Fila de processamento":
             for r in l.rows("select * from jobs order by rowid desc"):
                 data[r["id"]] = (
                     r["status"],
                     r["kind"],
-                    r["error"] or f'{r["checkpoint"]:.1f}s · {r["id"]}',
+                    r["error"] or (f'Analisados {r["checkpoint"]:.1f} segundos' if r["checkpoint"] else ui.WORDS.get(r["status"],r["status"])),
                     dict(
                         r,
                         history=[
@@ -508,12 +439,19 @@ class App(tk.Tk):
                 )
         if self.snapshot == data:
             return
+        for control in self.row_buttons:
+            control.configure(state="normal" if data else "disabled")
+        if data:
+            self.empty.place_forget()
+        else:
+            self.empty.place(relx=.5,rely=.5,anchor="center")
+            self.detail.delete("1.0","end")
         self.snapshot = data
         sel = self.tree.selection()
         pos = self.tree.yview()[0]
         self.tree.delete(*self.tree.get_children())
         for id, row in data.items():
-            self.tree.insert("", "end", iid=id, values=row[:3])
+            self.tree.insert("", "end", iid=id, values=[ui.WORDS.get(v,v) for v in row[:3]])
         self.tree.yview_moveto(pos)
         if sel and sel[0] in data:
             self.tree.selection_set(sel[0])
@@ -525,9 +463,11 @@ class App(tk.Tk):
         if not sel:
             return
         self.detail.delete("1.0", "end")
-        self.detail.insert(
-            "end", json.dumps(self.snapshot[sel[0]][3], ensure_ascii=False, indent=2)
-        )
+        if not self.snapshot or sel[0] not in self.snapshot:
+            return
+        a,b,c,obj=self.snapshot[sel[0]]
+        text=obj.get("path") or obj.get("message") or obj.get("error") or c
+        self.detail.insert("end",str(text))
 
     def selected(self):
         if not self.tree.selection():
@@ -607,6 +547,9 @@ class App(tk.Tk):
 
     def reveal(self):
         obj = self.snapshot[self.selected()][3]
+        if obj.get("asset")=="live":
+            ui.open_folder(self)
+            return
         path = obj.get("path") or self.lib.get(obj["asset"])["path"]
         os.startfile(Path(path).parent)
 
@@ -735,70 +678,15 @@ class App(tk.Tk):
             subtitles="Legendas",
             cover_time="Posição da capa (0–1)",
         )
-        self.fields = {}
-        canvas = tk.Canvas(self.content, bg=BG, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(self.content, command=canvas.yview)
-        scrollbar.pack(side="right", fill="y")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.pack(fill="both", expand=True)
-        body = tk.Frame(canvas, bg=BG)
-        body.columnconfigure(1, weight=1)
-        window = canvas.create_window(0, 0, anchor="nw", window=body)
-        body.bind(
-            "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-        )
-        canvas.bind(
-            "<Configure>", lambda e: canvas.itemconfigure(window, width=e.width)
-        )
-        for i, (k, v) in enumerate(settings.items()):
-            tk.Label(
-                body,
-                text=titles.get(k, k.capitalize()),
-                fg=MUTED,
-                bg=BG,
-                anchor="w",
-                font=("Segoe UI", 10, "bold"),
-                width=24,
-            ).grid(row=i, column=0, pady=7, sticky="w")
-            var = tk.StringVar(value=v if isinstance(v, str) else dump(v))
-            self.fields[k] = var
-            choices = ["true", "false"] if isinstance(v, bool) else opts.get(k)
-            if choices:
-                widget = ttk.Combobox(
-                    body, values=choices, textvariable=var, state="readonly"
-                )
-            else:
-                widget = tk.Entry(
-                    body,
-                    textvariable=var,
-                    bg=PANEL,
-                    fg=FG,
-                    insertbackground=FG,
-                    relief="flat",
-                    font=("Segoe UI", 10),
-                )
-            widget.grid(row=i, column=1, sticky="ew", ipady=4)
-            if k in (
-                "logo",
-                "music",
-                "sfx",
-                "intro",
-                "outro",
-                "mask_model",
-                "speech_dir",
-                "worker_python",
-                "recordings",
-                "backtrack",
-                "archive_root",
-            ):
-                tk.Button(
-                    body,
-                    text="…",
-                    bg=PANEL,
-                    fg=FG,
-                    relief="flat",
-                    command=lambda key=k: self.folder(key),
-                ).grid(row=i, column=2, padx=6)
+        ui.form(self,settings,opts,titles)
+        self.initial_values={k:get() for k,get in self.getters.items()}
+        self.dirty_check=True
+
+    def form_changed(self):
+        try:
+            return self.initial_values != {k:get() for k,get in self.getters.items()}
+        except (ValueError,TypeError):
+            return True
 
     def folder(self, k):
         f = (
@@ -810,18 +698,7 @@ class App(tk.Tk):
             self.fields[k].set(f)
 
     def save(self):
-        values = {
-            k: (
-                v.get()
-                if isinstance(DEFAULTS[self.page][k], str)
-                else json.loads(v.get())
-            )
-            for k, v in self.fields.items()
-        }
-        self.lib.configure(self.page, values)
-        self.runtime()
-        self.lib.log("Configuração guardada · " + self.page)
-        self.show("Dashboard")
+        ui.save(self)
 
     def secret(self):
         value = simpledialog.askstring(
@@ -837,7 +714,7 @@ class App(tk.Tk):
                 path.unlink(missing_ok=True)
             self.lib.log("Preferência de autenticação OBS atualizada")
             self.commands.put("diagnose")
-            self.show("Diagnóstico e logs")
+            self.notice="Preferência de acesso ao OBS guardada."
 
     def startup(self):
         with winreg.CreateKey(

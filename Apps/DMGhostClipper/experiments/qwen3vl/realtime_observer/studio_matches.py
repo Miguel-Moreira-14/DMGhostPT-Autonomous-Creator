@@ -17,7 +17,17 @@ def results_screen(text):
     progression=("DISMISS" in s and "WEAPON" in s and (
         ("LEVEL" in s and "NEXT UNLOCK" in s and "SKIP" in s) or
         ("TOP PERFORM" in s and ("SEARCHING FOR" in s or "CONNECTING" in s))))
-    return bool(stats or placement or progression)
+    report=("AFTER ACTION REPORT" in s and re.search(r"PLACED \d{1,3}(?:ST|ND|RD|TH)",s)
+            and ("SCOREBOARD" in s or "TOTAL XP" in s))
+    return bool(stats or placement or progression or report)
+
+
+def requeue_lobby(text):
+    """The AAR control is available even when Find a Match is replaced by Cancel."""
+    s=" ".join(text.upper().split())
+    return bool(re.search(r"\bAAR SUM",s) and "CHALLENGE" in s and "COMPLETE" in s
+                and ("WARZONE" in s or "XP BOOST" in s)
+                and not re.search(r"SPECTATING|KILLCAM|PACKET (?:LOSS|TOSS)|SELECT CLASS",s))
 
 
 def menu_context(text):
@@ -58,7 +68,7 @@ class MatchWatch:
         self.end_hits = 0
 
     def observe(self, text, utc, controls=""):
-        results=results_screen(text)
+        results=results_screen(text) or requeue_lobby(text+" "+controls)
         if not self.detector.in_match and results:
             return
         if self.detector.in_match and not results and incompatible_screen(text+" "+controls):

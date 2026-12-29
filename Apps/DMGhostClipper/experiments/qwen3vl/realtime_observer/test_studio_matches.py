@@ -60,6 +60,17 @@ class MatchTests(unittest.TestCase):
         self.assertIsNone(w.observe(screen,5))
         self.assertEqual(w.observe(screen,6),("ended",2))
 
+    def test_requeue_needs_lobby_and_aar(self):
+        w=MatchWatch()
+        w.start=2
+        w.detector.in_match=True
+        base="WARZONE DAILY CHALLENGES COMPLETE SEARCHING FOR A MATCH CANCEL"
+        for t in (3,4):
+            self.assertIsNone(w.observe(base,t))
+        self.assertIsNone(w.observe(base,5,"OPEN AAR SUMMARY"))
+        self.assertEqual(w.observe(base,6,"OPEN AAR SUMMARY"),("ended",2))
+        self.assertIsNone(w.observe(base,7,"OPEN AAR SUMMARY"))
+
     def media(self,key):
         f=self.root/(key+".mp4")
         f.touch()

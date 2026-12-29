@@ -270,7 +270,7 @@ class Production(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             prepare(src, folder)
         report = analyse(src, folder)
-        self.assertEqual(len(report["exports"]), 2)
+        self.assertEqual(len(report["exports"]), 1)
         self.assertEqual(analyse(src, folder)["exports"], report["exports"])
         with self.assertRaises(ValueError):
             evaluate(folder)

@@ -650,7 +650,10 @@ def qwen_review(
                     f"Ollama HTTP {response.status_code} ao repetir resposta truncada: {detail}"
                 )
             raw = response.json()
-    return parse_qwen_response(raw)
+    result = parse_qwen_response(raw)
+    if result.get("category") == "victory" and ambiguous_win(ocr_text+" "+str(result.get("event_summary",""))):
+        result.update(decision="ignore", category="none", event_summary="Vitória adversária ou ambígua")
+    return result
 
 
 class WindowsOCR:
@@ -3101,5 +3104,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
-

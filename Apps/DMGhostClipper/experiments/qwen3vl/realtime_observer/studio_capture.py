@@ -1,7 +1,9 @@
 from studio_core import run, time, uuid, Path
 from obs_ws import ObsWebSocket
 from obs_credentials import read_obs_password
-import subprocess, base64
+import subprocess, base64, json, statistics, io
+from PIL import Image
+from studio_hud import Tracker, inspect_hud, regions
 
 
 def protect(text, decode=False):
@@ -43,6 +45,17 @@ class Capture:
         self.recording = None
         self.worker = None
         self.last_request = 0
+        self.tracker = Tracker()
+        self.pending = []
+        self.scene = None
+        self.last_full = -10
+        self.preview = None
+        self.plan = "HUD pausado"
+        self.last_signal = {}
+        self.render_count = None
+        self.render_time = 0
+        self.scan_time = 0
+        self.no_signal = False
         self.archive_scan = None
         self.archive_time = 0
         self.owned = False
@@ -66,56 +79,151 @@ class Capture:
             return
         if command == "backtrack":
             return self.backtrack(c)
-        active = self.obs.request("GetRecordStatus")["outputActive"]
-        if command == "StartRecord" and not active:
-            self.obs.request(command)
-            self.owned = True
-        elif command == "StopRecord" and active and self.owned:
-            self.obs.request(command)
-            self.owned = False
+        self.ensure_vertical(c)
+        active = self.obs.get_aitum_status(*c["canvas"])["recording"]
+        if command=="StartRecord" and not active:
+            reply = self.obs.start_aitum_recording(*c["canvas"])
+        elif command=="StopRecord" and active and self.owned:
+            reply = self.obs.stop_aitum_recording(*c["canvas"])
         else:
-            raise ValueError(
-                "Só é possível parar uma gravação iniciada nesta sessão do Creator."
-            )
-        self.lib.log("OBS · " + command)
+            raise ValueError("Gravação já ativa ou não iniciada nesta sessão")
+        if reply.get("success") is not True:
+            raise ValueError("Aitum recusou a gravação")
+        self.owned = command=="StartRecord"
+        self.lib.log("Aitum vertical · "+command)
 
-    def live(self, c):
-        from studio_ai import (
-            WindowsOCR,
-            signals,
-            Observation,
-            extract_ocr_text,
-            build_ocr_request,
-        )
+    @staticmethod
+    def ensure_vertical(c):
+        if c["canvas"][0]>=c["canvas"][1]:
+            raise ValueError("Configura um canvas vertical do Aitum")
 
-        if not c["live_source"] or not self.obs or not c["backtrack"]:
-            if self.worker:
-                self.worker.close()
-                self.worker = None
+    def snapshot(self,c):
+        source = c["live_source"]
+        self.preview = None
+        rendered = self.obs.request("GetStats")["renderTotalFrames"]
+        now = time.monotonic()
+        if self.render_count != rendered:
+            self.render_count,self.render_time = rendered,now
+        elif now-self.render_time>1:
+            raise ValueError("OBS sem novos fotogramas · deteção pausada")
+        if not self.obs.request("GetSourceActive",{"sourceName":source}).get("videoActive"):
+            raise ValueError("Fonte horizontal inativa")
+        scene = self.obs.request("GetCurrentProgramScene")["currentProgramSceneName"]
+        if not c.get("source_confirmed"):
+            self.scene = None
+        if self.scene is not None and self.scene != (scene,source):
+            raise ValueError("Cena alterada · confirma novamente a fonte horizontal")
+        self.scene = (scene,source)
+        if source != scene:
+            items = self.obs.request("GetSceneItemList",{"sceneName":scene})["sceneItems"]
+            current = next((s for s in items if s["sourceName"]==source and s["sceneItemEnabled"]),None)
+            if not current:
+                raise ValueError("Fonte fora da cena horizontal")
+            tr = current["sceneItemTransform"]
+            if tr["sourceHeight"]<=0 or abs(tr["sourceWidth"]/tr["sourceHeight"]-16/9)>0.03:
+                raise ValueError("Fonte não horizontal ou sem vídeo")
+        frame = self.obs.get_source_screenshot(source,1920,1080,91)
+        im = Image.open(io.BytesIO(frame))
+        if abs(im.width/im.height-16/9)>0.03:
+            raise ValueError("Fonte inválida · espera-se o jogo completo em 16:9")
+        self.preview = frame
+        return im.resize((1920,1080)),frame
+
+    def flush_pending(self,c,now):
+        for item in self.pending[:]:
+            if now<item["due"]:
+                continue
+            self.pending.remove(item)
+            if now-item["start"]>item["buffer"]:
+                item["status"]="perdido por buffer"
+            else:
+                try:
+                    item["token"]=self.backtrack(c)
+                    item["status"]="pedido enviado · verificar ficheiro"
+                except Exception as exc:
+                    item["status"]="sem gravação · Aitum indisponível · "+str(exc)
+            self.log_candidate(item)
+            ai = self.lib.settings()["IA"]
+            if ai["multimodal"] or ai["vision"]:
+                self.lib.enqueue("review-"+item["id"],"live_review",item["id"])
+
+    def log_candidate(self,item):
+        self.lib.log(item["status"]+" · "+item["kind"])
+        self.lib.change("insert or replace into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+            item["id"],"live","LiveCandidate",1,json.dumps(item))
+
+    def live(self,c):
+        from studio_ai import WindowsOCR, signals, Observation, extract_ocr_text, build_ocr_request
+        now = time.monotonic()
+        self.flush_pending(c,now)
+        if not self.obs or not c["live_source"]:
+            self.scene = None
+            self.preview = None
+            self.plan = "HUD pausado · falta fonte ou OBS"
             return
-        if time.monotonic() - self.last_request < 25:
+        im,frame = self.snapshot(c)
+        if not c.get("source_confirmed"):
+            self.plan = "Confirma a pré-visualização horizontal"
             return
+        if self.no_signal and now-self.last_full<1:
+            return
+        self.plan = "HUD horizontal ativo"
         if not self.worker:
             self.worker = WindowsOCR(self.lib.settings()["IA"]["ocr"] or "en-US")
-        image = self.obs.get_source_screenshot(c["live_source"], 1280, 720)
-        text = extract_ocr_text(
-            self.worker.request(build_ocr_request(image), timeout=15)
-        )
-        kinds = signals(Observation(0, text, 0, 0, 50))
-        if kinds and kinds[0] in (
-            "double_kill",
-            "triple_kill",
-            "victory",
-            "squad_wipe",
-            "quad_kill",
-            "multi_kill",
-        ):
-            self.last_request = time.monotonic()
-            self.lib.log("HUD em direto · " + kinds[0])
-            self.backtrack(c)
+        kinds = []
+        if now-self.last_full>=1:
+            self.last_full=now
+            text=extract_ocr_text(self.worker.request(build_ocr_request(frame), timeout=5))
+            self.no_signal = "NOSIGNAL" in "".join(text.upper().split())
+            if self.no_signal:
+                self.plan = "Elgato sem sinal · deteção pausada"
+                self.tracker = Tracker()
+                return
+            self.blocked = any(x in text.upper() for x in ("KILLCAM","SPECTATING","ENEMY VICTORY","LOBBY","WARM UP"))
+            if "LOBBY" in text.upper() or "ENEMY VICTORY" in text.upper():
+                self.tracker=Tracker()
+            kinds = [k for k in signals(Observation(0,text,0,0,50))
+                     if k in ("double_kill","triple_kill","quad_kill","multi_kill","squad_wipe","victory")]
+        if getattr(self,"blocked",True):
+            self.plan = "HUD · menu ou repetição"
+            return
+        r = inspect_hud(self.worker,*regions(im))
+        hit = self.tracker.observe(now,r) if r else None
+        if hit:
+            kinds.insert(0,"elimination")
+        if not kinds:
+            return
+        key = kinds[0]
+        if not hit and now-self.last_signal.get(key,-100)<8:
+            return
+        self.last_signal[key]=now
+        offsets = c.get("sync_samples",[])
+        offset = statistics.median(offsets) if offsets else None
+        review = len(offsets)<2 or max(offsets)-min(offsets)>0.5
+        margin = 2 if review else 0
+        before,after = c.get("event_margins",{}).get(key,[c["before_seconds"],c["after_seconds"]])
+        uid = uuid.uuid4().hex
+        proof = self.lib.home/"evidence"/"live"/(uid+".jpg")
+        proof.parent.mkdir(parents=True,exist_ok=True)
+        proof.write_bytes(frame)
+        t = hit["at"] if hit else now
+        item = dict(id=uid,kind=key,at=t,utc=time.time(),start=t-before-margin+(offset or 0),
+            due=now+after+margin+(offset or 0),offset=offset,review=review,buffer=c["buffer_seconds"],
+            evidence=str(proof),hit=hit,status="aguarda Backtrack",
+            mode=c.get("mode"), source=c["live_source"], canvas=c["canvas"],
+            margins=[before,after],ordinals=[h["ordinal"] for h in self.tracker.confirmed],
+            timeline_end=now, sync_samples=list(offsets))
+        self.log_candidate(item)
+        self.pending.append(item)
+        self.flush_pending(c,time.monotonic())
 
     def close(self):
         self.owned = False
+        for item in self.pending:
+            item["status"]="sem gravação · sessão interrompida"
+            self.log_candidate(item)
+        self.pending.clear()
+        self.preview = None
         if self.worker:
             self.worker.close()
             self.worker = None
@@ -136,19 +244,23 @@ class Capture:
                     timeout=3,
                 )
                 self.obs.connect()
-            s = self.obs.request("GetRecordStatus")
-            self.recording = s["outputActive"]
-            if not self.recording:
-                self.owned = False
-            self.status = (
-                "Pausa"
-                if s.get("outputPaused")
-                else "A gravar" if self.recording else "Ligado"
-            )
+            try:
+                s = self.obs.get_aitum_status(*c["canvas"])
+                self.recording = s["recording"]
+                if not self.recording:
+                    self.owned = False
+                self.status = "Aitum · " + ("a gravar" if self.recording else "Backtrack ativo" if s.get("backtrack") else "buffer inativo")
+            except Exception:
+                self.status = "Aitum indisponível"
+                self.recording = None
+                self.obs.request("GetVersion")
         except Exception as exc:
             self.close()
             self.recording = None
             self.status = "Offline · " + str(exc)[:110]
+        if time.monotonic()-self.scan_time<2:
+            return
+        self.scan_time=time.monotonic()
         self.lib.change(
             "update requests set status='expired' where status in ('unknown','accepted') and at<?",
             time.time() - 300,
@@ -178,6 +290,7 @@ class Capture:
                 self.archive_scan, self.archive_time = root, now
 
     def backtrack(self, c):
+        self.ensure_vertical(c)
         if not self.obs or not Path(c["backtrack"]).is_dir() or not c["backtrack"]:
             raise ValueError("Verifica OBS e a pasta Backtrack")
         if not self.obs.get_aitum_status(*c["canvas"]).get("backtrack"):
@@ -196,4 +309,6 @@ class Capture:
         status = "accepted" if response.get("success") is True else "rejected"
         self.lib.change("update requests set status=? where token=?", status, token)
         self.lib.log(token + " · " + status)
+        if status=="rejected":
+            raise ValueError("Backtrack recusado")
         return token

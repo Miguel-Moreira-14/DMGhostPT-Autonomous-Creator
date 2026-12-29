@@ -101,11 +101,11 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(digest(game / p.name), a)
         self.assertEqual(digest(p), a)
         self.assertEqual(len(list(self.root.rglob(p.name))), 1)
-        self.assertEqual(len(list((game / "Clips").glob("*/video.mp4"))), 2)
+        self.assertEqual(len(list((game / "Clips").glob("*/video.mp4"))), 1)
         for t in (10, 15):
             for folder, role in dated_folders(self.root):
                 l.scan(folder, 2, t, role)
-        self.assertEqual(len(l.rows("select * from jobs")), 4)
+        self.assertEqual(len(l.rows("select * from jobs")), 3)
         self.assertEqual(l.get(a)["clips"], str(game / "Clips"))
 
     def test_backtrack(self):

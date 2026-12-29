@@ -171,7 +171,7 @@ def run_analysis(video, folder):
             json.loads(r[0])["qc"]
             for r in l.rows("select payload from items where type='PublishedPackage'")
         ]
-        if len(qc) != 2 * len(data["candidates"]):
+        if len(qc) != len(data["candidates"]):
             raise RuntimeError("Faltam variantes")
         report = dict(
             original_intacto=True,

@@ -11,6 +11,16 @@ DEFAULTS = {
         backtrack="",
         archive_root="",
         live_source="",
+        source_confirmed=False,
+        scan_since=0,
+        buffer_seconds=30,
+        before_seconds=15,
+        after_seconds=4,
+        sync_samples=[],
+        mode="Resurgence",
+        candidate_budget=60,
+        lead_fraction=0.6,
+        event_margins={},
         obs="ws://127.0.0.1:4455",
         canvas=[1080, 1920],
         free_gb=20,
@@ -30,6 +40,8 @@ DEFAULTS = {
         interval=1,
         weights={},
         dedup_seconds=3,
+        visual_threshold=0.55,
+        adaptive_hud=True,
         context=4096,
         timeout=120,
         memory_mb=0,
@@ -287,7 +299,7 @@ class Library:
             "IA": ai,
             "Content DNA": current["Content DNA"],
             "Configurações": {
-                k: c[k] for k in ("fps", "duration", "resolution", "limit", "encoder")
+                k: c[k] for k in ("fps", "duration", "resolution", "limit", "encoder", "mode", "event_margins", "candidate_budget", "lead_fraction")
             },
         }
         self.change(
@@ -320,6 +332,13 @@ class Library:
                 or len(v["canvas"]) != 2
                 or not all(type(x) == int and x > 0 for x in v["canvas"])
                 or v["limit"] < 1
+                or v["mode"] not in ("Resurgence","Battle Royale")
+                or not 0 < v["lead_fraction"] < 1
+                or type(v["candidate_budget"]) is not int or v["candidate_budget"] < 1
+                or not 0 < v["buffer_seconds"] <= 3600
+                or min(v["before_seconds"], v["after_seconds"]) < 0
+                or any(type(x) not in (int,float) or not abs(x)<=60 for x in v["sync_samples"])
+                or any(not isinstance(m,list) or len(m)!=2 or not all(type(x) in (float,int) and 0<=x<=3600 for x in m) or not sum(m) for m in v["event_margins"].values())
                 or v["stable_seconds"] < 2
                 or v["free_gb"] < 0
                 or v["resolution"] not in ("720p", "1080p", "1440p", "4K")
@@ -347,6 +366,7 @@ class Library:
             or v["backend"] not in ("ollama", "llama.cpp", "lmstudio")
             or v["vision_backend"] not in ("default", "ollama", "llama.cpp", "lmstudio")
             or not 1 <= v["timeout"] <= 1800
+            or not 0 <= v["visual_threshold"] <= 1
             or not 0 <= v["dedup_seconds"] <= 60
             or type(v["context"]) != int
             or not 256 <= v["context"] <= 131072
@@ -414,6 +434,7 @@ class Library:
 
     def scan(self, folder, delay, now=None, kind=None, backtracks_only=False):
         now = now or time.time()
+        since = self.settings()["Configurações"]["scan_since"]
         for p in Path(folder).iterdir():
             if (
                 p.suffix.lower() not in VIDEO
@@ -428,6 +449,8 @@ class Library:
                 if classify(p, None, self.settings()["Configurações"]) != "backtrack":
                     continue
             s = p.stat()
+            if s.st_mtime < since:
+                continue
             path = str(p.resolve())
             row = self.rows("select * from files where path=?", path)
             if not row or (row[0]["size"], row[0]["mtime"]) != (

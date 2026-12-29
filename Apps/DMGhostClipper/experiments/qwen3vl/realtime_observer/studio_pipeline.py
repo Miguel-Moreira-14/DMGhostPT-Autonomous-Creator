@@ -130,6 +130,7 @@ def timeline(c, dna, media, candidate, format, captions):
     end = candidate.end
     focus = json.loads(e["evidence"]).get("focus", 50)
     peak = min(end - 0.02, max(start + 0.02, t))
+    vertical = media.get("height",0)>media.get("width",0)
     cut = Cut(
         media["path"],
         end,
@@ -138,7 +139,7 @@ def timeline(c, dna, media, candidate, format, captions):
         fill=dna["fill"],
         fade=0.12,
         captions=captions,
-        keys=[[start, 50, 50, 1], [peak, focus, 50, dna["zoom"]], [end, 50, 50, 1]],
+        keys=[] if vertical else [[start, 50, 50, 1], [peak, focus, 50, dna["zoom"]], [end, 50, 50, 1]],
     )
     cuts = [cut]
     for key in ("intro", "outro"):
@@ -254,7 +255,23 @@ class Pipeline:
             "import": l.ingest,
             "analyse": self.analyse,
             "render": self.render,
+            "live_review": self.live_review,
         }
+
+    def live_review(self,key):
+        from studio_ai import review_json
+        data = self.l.get(key)
+        cfg = self.l.settings()["IA"]
+        model = cfg["multimodal"] or cfg["vision"]
+        try:
+            image = Path(data["evidence"]).read_bytes()
+            data["editorial"] = review_json(self.engines.providers(cfg),model,
+                data["kind"],image,data["ordinals"])
+        except Exception as exc:
+            data["editorial"] = {"error":str(exc)}
+            self.l.log("Sem avaliação · "+key+" · "+str(exc),"warning")
+        data["threshold"] = cfg["visual_threshold"]
+        self.l.change("update items set payload=? where id=?",dump(data),key)
 
     def analyse(self, asset):
         l = self.l
@@ -264,6 +281,9 @@ class Pipeline:
         dna = settings["Content DNA"]
         if digest(media["path"]) != asset:
             raise ValueError("Fonte alterada")
+        if media.get("height",0)>media.get("width",0):
+            l.log("Vídeo vertical disponível no editor · análise de HUD apenas na fonte horizontal")
+            return
         ai = self.engines.providers(settings["IA"])
         self.engines.observe(l, asset, media, ai, self.stop)
 
@@ -279,18 +299,30 @@ class Pipeline:
                 )
             ]
 
-        matches = list(self.engines.matches(read("Observation"), media["duration"]))
+        observations = read("Observation")
+        matches = list(self.engines.matches(observations, media["duration"]))
+        from studio_hud import record_states
+        record_states(l,asset,observations)
         for i, m in enumerate(matches):
             l.put(asset + ":m" + str(i), asset, m)
+        weights = dict(settings["IA"]["weights"])
+        if c.get("mode") == "Resurgence":
+            weights.setdefault("squad_wipe",42)
+        events = read("CombatEvent")
+        from studio_hud import eligible
+        events = eligible(events,observations)
         picks = self.engines.select(
-            read("CombatEvent"),
+            events,
             media["duration"],
             c["duration"],
-            c["limit"],
+            max(len(events),c["limit"]),
             matches,
-            settings["IA"]["weights"],
+            weights,
             settings["IA"]["dedup_seconds"],
+            **({"profile":c} if self.engines.select is direct else {}),
         )
+        from studio_hud import persist_queue
+        picks = persist_queue(l,asset,picks,c,settings["IA"])
         if not picks:
             l.log("Sem sinais suficientes · " + media["path"], "warning")
         for i, pick in enumerate(picks):
@@ -300,7 +332,7 @@ class Pipeline:
             caps = []
             if dna["subtitles"] and media["audio"]:
                 caps = ai.captions(Cut(media["path"], pick.end, pick.start))
-            for format in ("9:16", "16:9"):
+            for format in ("9:16",):
                 l.checkpoint(asset)
                 p = self.engines.edit(c, dna, media, pick, format, caps)
                 self.queue(asset, id, p, settings)

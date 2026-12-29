@@ -112,6 +112,7 @@ class App(tk.Tk):
         self.runtime()
         self.stop = threading.Event()
         self.commands = queue.Queue()
+        self.preview_frame = None
         self.status = "A iniciar"
         self.threads = []
         self.page = ""
@@ -169,6 +170,22 @@ class App(tk.Tk):
                 self.threads.append(t)
         self.timer = self.after(1500, self.tick)
 
+    def show_source(self):
+        import io
+        from PIL import Image, ImageTk
+        win = tk.Toplevel(self.main)
+        win.title("Fonte horizontal · confirma minimapa, contador e HUD completo")
+        panel = tk.Label(win)
+        panel.pack()
+        def refresh():
+            if self.preview_frame:
+                panel.image = ImageTk.PhotoImage(Image.open(io.BytesIO(self.preview_frame)).resize((960,540)))
+                panel.configure(image=panel.image)
+            else:
+                panel.configure(image="",text="Sem imagem horizontal disponível")
+            win.after(500,refresh)
+        refresh()
+
     def detect_models(self):
         if self.lib.rows("select 1 from config where name=?", "IA"):
             return
@@ -216,13 +233,16 @@ class App(tk.Tk):
                 try:
                     c = l.settings()["Configurações"]
                     cap.poll(c)
-                    self.status = cap.status
+                    self.status = cap.status+" · "+cap.plan
                     if last != self.status:
                         l.log("OBS · " + self.status)
                         last = self.status
                     if not self.commands.empty():
                         cap.command(self.commands.get(), c)
-                    cap.live(c)
+                    try:
+                        cap.live(c)
+                    finally:
+                        self.preview_frame = cap.preview
                     if time.time() - backup > 86400:
                         l.backup()
                         backup = time.time()
@@ -230,7 +250,7 @@ class App(tk.Tk):
                     self.status = str(e)
                     if last != self.status:
                         l.log(last := self.status, "error")
-                self.stop.wait(1 if c.get("live_source") else 4)
+                self.stop.wait(0.16 if c.get("live_source") and c.get("source_confirmed") else 2)
         finally:
             cap.close()
             l.db.close()
@@ -324,12 +344,14 @@ class App(tk.Tk):
                 ),
             )
         if name == "Dashboard":
-            button(bar, "Gravar OBS", lambda: self.commands.put("StartRecord"))
+            button(bar, "Ver fonte", self.show_source)
+            button(bar, "Gravar Aitum", lambda: self.commands.put("StartRecord"))
             button(bar, "Parar gravação", lambda: self.commands.put("StopRecord"))
         if name in PAGES:
             button(bar, "Abrir no editor", self.editor)
             button(bar, "Abrir pasta", self.reveal)
         if name == "Eventos detetados":
+            button(bar, "Contagem HUD", self.show_kills)
             for title, state in [("Confirmar", "accepted"), ("Rejeitar", "rejected")]:
                 button(
                     bar,
@@ -434,10 +456,11 @@ class App(tk.Tk):
                     a = "Aprovado" if r["approved"] else "Em revisão"
                 summary = (
                     (
-                        obj["kind"] + " · " + obj.get("review", "pending")
+                        str(obj.get("kind",obj.get("state","HUD"))) + " · " + str(obj.get("status",obj.get("review",obj.get("at","pending"))))
                         if "evidence" in obj
                         else ""
                     )
+                    or (f'{obj["status"]} · {obj["candidate"]["reason"]}' if a=="CandidateQueue" else "")
                     or obj.get("reason")
                     or obj.get("kind")
                     or Path(obj.get("path", "")).name
@@ -511,9 +534,37 @@ class App(tk.Tk):
             raise ValueError("Seleciona uma linha.")
         return self.tree.selection()[0]
 
+    def show_kills(self):
+        from studio_hud import kill_summary, eligible
+        from tkinter import messagebox
+        asset = self.snapshot[self.selected()][3]["asset"]
+        def items(kind):
+            return [json.loads(row[0]) for row in self.lib.rows(
+                "select payload from items where type=? and asset=?",kind,asset)]
+        summary = kill_summary(eligible(items("CombatEvent"),items("Observation")))
+        messagebox.showinfo("HUD · gravação selecionada",
+            f"Total estimado: {summary['total']}\n"
+            f"Ordinais lidos: {summary['direct']}\n"
+            f"Inferidos por salto e medalha: {summary['inferred']}")
+
     def editor(self):
         id = self.selected()
         item = self.snapshot[id][3]
+        if item.get("asset")=="live":
+            self.statusbar.config(text=item["status"])
+            return
+        if "rank" in item and isinstance(item.get("candidate"),dict):
+            from studio_core import HighlightCandidate
+            from studio_pipeline import timeline
+            asset=item["asset"]
+            profile=self.lib.profile(asset)
+            candidate=HighlightCandidate(**item["candidate"])
+            project=timeline(profile["Configurações"],profile["Content DNA"],self.lib.get(asset),candidate,"9:16",[])
+            win=Editor(self,[self.lib.get(asset)["path"]])
+            path=self.lib.home/"projects"/(uuid.uuid4().hex+".dmgclip")
+            path.write_text(project.dumps(),encoding="utf8")
+            win.open_project(str(path))
+            return
         if id.endswith(":package"):
             item = self.lib.get(id.split(":")[0])
         if "events" in item:
@@ -623,7 +674,19 @@ class App(tk.Tk):
             recordings="Pasta de gravações",
             backtrack="Entrada Backtrack",
             archive_root="Pasta diária do OBS",
-            live_source="Fonte OBS em direto",
+            live_source="Fonte horizontal OBS",
+            source_confirmed="Confirmei a fonte sem cortes",
+            scan_since="Importar desde (Unix, 0 = tudo)",
+            buffer_seconds="Buffer Aitum (s)",
+            before_seconds="Antes do evento (s)",
+            after_seconds="Depois do evento (s)",
+            sync_samples="Desfasamentos medidos Aitum − OBS (s)",
+            mode="Modo (Resurgence / Battle Royale)",
+            candidate_budget="Candidatos por lote",
+            lead_fraction="Fração anterior ao pico",
+            event_margins="Margens por evento [antes, depois]",
+            visual_threshold="Limiar editorial visual",
+            adaptive_hud="OCR adaptativo Warzone",
             obs="OBS WebSocket",
             canvas="Canvas Aitum [L, A]",
             free_gb="Reserva livre (GB)",

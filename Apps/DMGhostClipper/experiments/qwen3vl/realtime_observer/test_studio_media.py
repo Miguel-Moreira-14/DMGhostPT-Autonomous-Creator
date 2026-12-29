@@ -117,7 +117,7 @@ class Integration(unittest.TestCase):
                 )
                 self.assertEqual(
                     {x["qc"]["width"] for x in items("PublishedPackage")},
-                    ({1080, 1920} if c["resolution"] == "1080p" else {720, 1280}),
+                    ({1080} if c["resolution"] == "1080p" else {720}),
                 )
                 self.assertFalse(lib.rows("select * from items where approved=1"))
                 key = lib.rows("select id from items where type='PublishedPackage'")[0][

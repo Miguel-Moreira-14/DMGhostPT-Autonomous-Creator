@@ -46,15 +46,11 @@ class Tests(unittest.TestCase):
         with patch("studio_capture.read_obs_password", return_value=None), patch(
             "studio_capture.ObsWebSocket"
         ) as ws:
-            ws.return_value.request.side_effect = [
-                ConnectionError("offline"),
-                {"outputActive": True},
-                {"outputActive": True},
-                {"outputActive": False},
-                {},
-                {"outputActive": True},
-                {},
-            ]
+            ws.return_value.connect.side_effect = [ConnectionError("offline"),None]
+            ws.return_value.get_aitum_status.side_effect = [
+                {"recording":True},{"recording":True},{"recording":False},{"recording":True}]
+            ws.return_value.start_aitum_recording.return_value={"success":True}
+            ws.return_value.stop_aitum_recording.return_value={"success":True}
             c.poll(config)
             self.assertIsNone(c.obs)
             c.poll(config)
@@ -65,15 +61,20 @@ class Tests(unittest.TestCase):
             c.command("StopRecord", config)
             self.assertFalse(c.owned)
             self.assertEqual(ws.call_count, 2)
+            ws.return_value.start_aitum_recording.assert_called_once_with(1080,1920)
+            ws.return_value.stop_aitum_recording.assert_called_once_with(1080,1920)
+            ws.return_value.request.assert_not_called()
 
     def test_live_cooldown(self):
         cap = Capture(self.l)
         cap.obs = Mock()
         cap.worker = Mock()
-        cap.obs.get_source_screenshot.return_value = b"frame"
+        from PIL import Image
+        cap.snapshot = Mock(return_value=(Image.new("RGB",(1920,1080)),b"frame"))
         cap.worker.request.return_value = {"regions": [{"text": "TRIPLE KILL"}]}
         cap.obs.save_aitum_backtrack.return_value = {"success": True}
         cfg = dict(backtrack=str(self.folder), live_source="Game", canvas=[1080, 1920])
+        cfg.update(source_confirmed=True,buffer_seconds=30,before_seconds=15,after_seconds=0,sync_samples=[0,0])
         cap.live(cfg)
         cap.live(cfg)
         cap.obs.save_aitum_backtrack.assert_called_once()

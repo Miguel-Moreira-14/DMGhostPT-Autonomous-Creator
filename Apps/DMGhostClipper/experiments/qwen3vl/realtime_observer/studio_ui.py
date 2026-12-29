@@ -81,11 +81,12 @@ def montage_prompt(app, row):
             win.destroy()
         def preview(edit):
             path=lib.get(row["project"])["path"] if edit else pack["path"]
-            editor=Editor(app,[media["path"]])
             if edit:
-                editor.open_project(path)
+                Editor(app,[media["path"]]).open_project(path)
             else:
-                editor.add([path])
+                from clip_render import media as local_media,VIDEO
+                import os
+                os.startfile(local_media(path,VIDEO))
             close()
         bar=tk.Frame(win,bg=PANEL)
         bar.pack(pady=(15,0))

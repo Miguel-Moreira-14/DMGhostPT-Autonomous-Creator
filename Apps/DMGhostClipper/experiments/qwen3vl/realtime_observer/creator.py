@@ -72,6 +72,33 @@ def label(parent, text, size=11, color=FG):
     return w
 
 
+def play_video(path):
+    """Use the Windows file association and never hand a project to the shell."""
+    from clip_render import media, VIDEO
+    os.startfile(media(path,VIDEO))
+
+
+def play_interval(path,start,end,cache):
+    """An unexported suggestion has no standalone file. Cache only its short interval."""
+    from clip_render import media,VIDEO
+    src=Path(media(path,VIDEO))
+    if not 0 <= start < end:
+        raise ValueError("Intervalo inválido")
+    st=src.stat()
+    key=hashlib.sha256(dump([str(src),st.st_size,st.st_mtime_ns,start,end]).encode()).hexdigest()
+    cache.mkdir(parents=True,exist_ok=True)
+    target=cache/(key+".mp4")
+    if not target.is_file():
+        temp=cache/(uuid.uuid4().hex+".mp4")
+        try:
+            run("ffmpeg","-v","error","-nostdin","-ss",start,"-protocol_whitelist","file,pipe",
+                "-i",src,"-t",end-start,"-map","0:v:0","-map","0:a:0?","-c","copy",temp)
+            temp.replace(target)
+        finally:
+            temp.unlink(missing_ok=True)
+    play_video(target)
+
+
 class App(tk.Tk):
     def __init__(self, home=HOME, live=True):
         super().__init__()
@@ -328,6 +355,8 @@ class App(tk.Tk):
             button(bar,"Criar edição",self.create_montage)
         first=len(bar.winfo_children())
         if name in PAGES:
+            if name!="Editor":
+                button(bar,"Reproduzir",self.play_selected)
             button(bar, "Abrir no editor", self.editor)
             button(bar, "Abrir pasta", self.reveal)
         if name == "Eventos detetados":
@@ -386,7 +415,13 @@ class App(tk.Tk):
         self.empty=ui.empty_view(self)
         self.tree.bind("<<TreeviewSelect>>", self.details)
         if name in PAGES:
-            self.tree.bind("<Double-1>", lambda e: self.editor() if self.tree.identify_row(e.y) else None)
+            def open_row(event):
+                key=self.tree.identify_row(event.y)
+                if key:
+                    self.tree.selection_set(key)
+                    self.play_selected()
+            self.tree.bind("<Double-1>", open_row)
+            self.tree.bind("<Return>",lambda e:self.play_selected())
         self.refresh()
 
     def refresh(self):
@@ -516,6 +551,44 @@ class App(tk.Tk):
             f"Total estimado: {summary['total']}\n"
             f"Ordinais lidos: {summary['direct']}\n"
             f"Inferidos por salto e medalha: {summary['inferred']}")
+
+    def play_selected(self):
+        key=self.selected()
+        obj=self.snapshot[key][3]
+        if self.page=="Editor" or str(obj.get("path","")).lower().endswith(".dmgclip"):
+            return self.editor()
+        if obj.get("asset")=="live":
+            rows=self.lib.rows("select path from requests where token=? and status='verified'",obj.get("token",""))
+            if not rows:
+                return messagebox.showinfo("Backtrack","O ficheiro ainda não foi verificado.",parent=self)
+            return play_video(rows[0][0])
+        if obj.get("path"):
+            return play_video(obj["path"])
+        candidate=obj.get("candidate") if isinstance(obj.get("candidate"),dict) else obj
+        source=self.lib.get(obj["asset"])
+        original=source["path"]
+        if "events" in candidate:
+            start,end=candidate["start"],candidate["end"]
+            folder=Path(source.get("clips") or Path(original).parent)/".preview"
+            result=queue.Queue()
+            def worker():
+                try:
+                    play_interval(original,start,end,folder)
+                    result.put(None)
+                except Exception as exc:
+                    result.put(str(exc))
+            def poll():
+                try:
+                    error=result.get_nowait()
+                except queue.Empty:
+                    self.after(150,poll)
+                    return
+                if error:
+                    messagebox.showerror("Reproduzir",error,parent=self)
+            threading.Thread(target=worker,daemon=True).start()
+            poll()
+            return
+        play_video(original)
 
     def editor(self):
         id = self.selected()

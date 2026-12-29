@@ -99,7 +99,7 @@ class Integration(unittest.TestCase):
                     [],
                 )
                 self.assertEqual(
-                    lib.rows("select status from requests")[0][0], "verified"
+                    lib.rows("select status from requests")[0][0], "accepted"
                 )
 
                 def items(k):
@@ -115,6 +115,19 @@ class Integration(unittest.TestCase):
                 self.assertEqual(
                     items("HighlightCandidate")[0]["events"][0]["kind"], "victory"
                 )
+                self.assertFalse(items("PublishedPackage"))
+                self.assertFalse(items("EditProject"))
+                vertical = folder / (token + ".mkv")
+                run("ffmpeg","-v","error","-i",path,"-vf","transpose=clock","-c:a","copy",vertical)
+                live = dict(token=token,kind="victory",at=5,due=7,start=1,review=False)
+                lib.change("insert into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+                           "live1","live","LiveCandidate",1,json.dumps(live))
+                st=vertical.stat()
+                native=lib.ingest([str(vertical),st.st_mtime_ns,st.st_size,"backtrack"])
+                while lib.step(pipe.handlers):
+                    pass
+                self.assertEqual(lib.rows("select status from requests")[0][0],"verified")
+                self.assertFalse(lib.rows("select error from jobs where status='failed'"))
                 self.assertEqual(
                     {x["qc"]["width"] for x in items("PublishedPackage")},
                     ({1080} if c["resolution"] == "1080p" else {720}),
@@ -130,7 +143,9 @@ class Integration(unittest.TestCase):
                 self.assertEqual(digest(path), asset)
                 p = Project.load(items("EditProject")[0]["path"])
                 p.cuts[0].captions = [[3, 4, "Olá · DMGhostPT"]]
-                pipe.queue(asset, "", p)
+                self.assertEqual(p.cuts[0].path,str(vertical))
+                self.assertFalse(p.cuts[0].keys or p.cuts[0].fill or p.layers)
+                pipe.queue(native, "", p)
                 self.assertTrue(lib.step(pipe.handlers))
                 self.assertTrue(
                     list(lib.home.rglob("captions.srt")),

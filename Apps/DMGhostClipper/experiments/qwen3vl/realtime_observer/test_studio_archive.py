@@ -101,12 +101,51 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(digest(game / p.name), a)
         self.assertEqual(digest(p), a)
         self.assertEqual(len(list(self.root.rglob(p.name))), 1)
+        self.assertFalse(list((game / "Clips").glob("*/video.mp4")))
+        import json, os
+        from studio_core import run
+        vertical = game / "Aitum.mp4"
+        run("ffmpeg","-v","error","-i",p,"-vf","transpose=clock","-c:a","copy",vertical)
+        start = vertical.stat().st_ctime
+        os.utime(vertical,(start+8,start+8))
+        cfg["event_margins"]={"elimination":[2,2]}
+        l.configure("Configurações",cfg)
+        live=dict(canvas=[720,1280],hit={"ordinal":1},kind="elimination",
+                  at=10,timeline_end=10,utc=start+4)
+        l.change("insert into items(id,asset,type,v,payload) values(?,?,?,?,?)",
+                 "live1","live","LiveCandidate",1,json.dumps(live))
+        for t in (6,9):
+            l.scan(game,2,t,"game")
+        while l.step(pipe.handlers):
+            pass
+        self.assertFalse(l.rows("select error from jobs where status='failed'"))
         self.assertEqual(len(list((game / "Clips").glob("*/video.mp4"))), 1)
         for t in (10, 15):
             for folder, role in dated_folders(self.root):
                 l.scan(folder, 2, t, role)
-        self.assertEqual(len(l.rows("select * from jobs")), 3)
+        self.assertEqual(len(l.rows("select * from jobs")), 5)
         self.assertEqual(l.get(a)["clips"], str(game / "Clips"))
+
+    def test_aitum_daily_recording(self):
+        import os
+        from studio_core import run
+        from studio_archive import daily_recording
+        lib = Library(self.src / "home")
+        self.addCleanup(lib.db.close)
+        cfg = lib.settings()["Configurações"]
+        lib.configure("Configurações", dict(cfg, archive_root=str(self.root)))
+        day = day_folder(self.root, datetime(2026,12,27))
+        p = day / "Backtrack-21-02-13.mp4"
+        run("ffmpeg","-v","error","-i",fixture(self.src),"-vf","transpose=clock","-c:a","copy",p)
+        birth = p.stat().st_ctime
+        os.utime(p,(birth,birth))
+        self.assertFalse(daily_recording(p,8))
+        os.utime(p,(birth+8,birth+8))
+        st=p.stat()
+        asset=lib.ingest([str(p),st.st_mtime_ns,st.st_size,"backtrack"])
+        self.assertEqual(lib.get(asset)["role"],"game")
+        self.assertEqual(lib.get(asset)["clips"],str(day/"21-02-13"/"Clips"))
+        self.assertTrue(p.exists())
 
     def test_backtrack(self):
         l = Library(self.src / "home")

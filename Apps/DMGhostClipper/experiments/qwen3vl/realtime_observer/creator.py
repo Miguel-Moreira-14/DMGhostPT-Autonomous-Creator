@@ -506,12 +506,24 @@ class App(tk.Tk):
         id = self.selected()
         item = self.snapshot[id][3]
         if item.get("asset")=="live":
+            linked = self.lib.rows("select path from requests where token=? and status='verified'",item.get("token",""))
+            if linked and Path(linked[0][0]).is_file():
+                from clip_render import probe
+                path = linked[0][0]
+                w,h,*_ = probe(path)
+                if h>w:
+                    Editor(self,[path]).add([path])
+                    return
             self.statusbar.config(text=item["status"])
             return
         if "rank" in item and isinstance(item.get("candidate"),dict):
             from studio_core import HighlightCandidate
             from studio_pipeline import timeline
             asset=item["asset"]
+            media=self.lib.get(asset)
+            if media["height"] <= media["width"]:
+                messagebox.showinfo("Aitum","Esta sugestão usa a análise horizontal. Abre a gravação ou o Backtrack vertical do Aitum.")
+                return
             profile=self.lib.profile(asset)
             candidate=HighlightCandidate(**item["candidate"])
             project=timeline(profile["Configurações"],profile["Content DNA"],self.lib.get(asset),candidate,"9:16",[])

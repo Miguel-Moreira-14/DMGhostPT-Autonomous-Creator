@@ -1,0 +1,101 @@
+"""Local editing decisions after HUD detection. Never creates combat events."""
+from statistics import median
+from studio_core import HighlightCandidate
+
+
+def editorial(picks, events, observations, matches, duration, config):
+    hits = sorted((e for e in events if e.get("source") == "HUD ordinal"
+                   and e.get("review") not in ("rejected", "unconfirmed")), key=lambda e: e["at"])
+    if not hits:
+        return picks
+    length = config["duration"]
+    lead, tail = config.get("event_margins", {}).get(
+        "elimination", (length * config.get("lead_fraction", .6), None))
+    if tail is not None:
+        length = lead + tail
+    groups = []
+    for hit in hits:
+        t = hit["at"]
+        bounds = next(((m.start, m.end) for m in matches if m.start <= t < m.end),
+                      (0, duration))
+        if (not groups or bounds != groups[-1][0]
+                or t - groups[-1][1][0]["at"] > length * .67):
+            groups.append((bounds, []))
+        groups[-1][1].append(hit)
+
+    samples = [(o["at"], o.get("sound", 0)) for o in observations]
+    pool = []
+    for i, ((lo, hi), group) in enumerate(groups):
+        first, last = group[0]["at"], group[-1]["at"]
+        if i:
+            lo = max(lo, (groups[i-1][1][-1]["at"] + first) / 2)
+        if i+1 < len(groups):
+            hi = min(hi, (last + groups[i+1][1][0]["at"]) / 2)
+        post = min(length * .2, 5)
+        # Leave time to read a delayed double/triple confirmation.
+        banner = max((e["at"] for e in events if e["kind"] in ("double_kill", "triple_kill")
+                      and last <= e["at"] <= last+6 and e.get("review") not in ("rejected", "unconfirmed")), default=last)
+        finish = (last+tail if tail is not None else
+                  min(first + .85*length, max(last+post, banner+2)))
+        finish = min(first+length, finish)
+        start = max(lo, min(hi-length, max(first-lead, finish-length)))
+        end = min(hi, start + length)
+        if end-start < .1:
+            continue
+        related = [p for p in picks if any(first-2 <= e["at"] <= last+6 for e in p.events)]
+        extras = [e for p in related for e in p.events
+                  if start <= e["at"] < end and e.get("source") != "HUD ordinal"]
+        unique = {(e["kind"], e["at"]): e for e in extras}
+        score = max((p.score for p in related), default=60) + 10*(len(group)-1)
+        nearby = [v for t,v in samples if first-20 <= t < first-2]
+        peak = max((v for t,v in samples if first-2 <= t <= last+3), default=0)
+        audio = min(4, peak / max(.01, median(nearby))) if nearby else 0
+        reason = f'{len(group)} HUD · {first:.1f}s · pico de áudio {audio:.1f}×'
+        pool.append((HighlightCandidate(start, end, score, reason,
+                                        group + list(unique.values())), audio))
+    chosen = []
+    while pool:
+        def priority(pair):
+            p, audio = pair
+            distance = min((abs(p.start-q.start) for q in chosen), default=duration)
+            return p.score, min(distance, 2*length), audio, -p.start
+        best = max(pool, key=priority)
+        chosen.append(best[0])
+        pool.remove(best)
+    if not chosen:
+        return picks
+    for p in picks:
+        if all(p.end <= q.start or p.start >= q.end for q in chosen):
+            chosen.append(p)
+    return chosen
+
+
+def native_moments(media, live, config):
+    """Match an Aitum replay by its unique token, or a recording by its capture clock."""
+    from pathlib import Path
+    path = Path(media["path"])
+    duration = media["duration"]
+    if media["height"] <= media["width"]:
+        return []
+    if media["role"] == "backtrack":
+        for item in live:
+            token = item.get("token")
+            if token and token == path.stem:
+                # The file closes after the request. Preserve both margins when uncalibrated.
+                after = max(0, item["due"] - item["at"])
+                at = max(0, duration-after)
+                event = dict(kind=item["kind"], at=at, source="Aitum", evidence="{}")
+                start = 0 if item.get("review",True) else max(0, duration-(item["due"]-item["start"]))
+                return [HighlightCandidate(start,duration,100,"Backtrack Aitum",[event])]
+        return []
+    st = path.stat()
+    if abs(st.st_mtime-st.st_ctime-duration)>2:
+        return []
+    events = []
+    for item in live:
+        if not item.get("hit") or item.get("canvas") != [media["width"],media["height"]]:
+            continue
+        t = item["utc"] - st.st_ctime - (item["timeline_end"]-item["at"]) + (item.get("offset") or 0)
+        if 0 <= t < duration:
+            events.append(dict(at=t,kind=item["kind"],source="HUD ordinal",evidence="{}"))
+    return editorial([],events,[],[],duration,config)

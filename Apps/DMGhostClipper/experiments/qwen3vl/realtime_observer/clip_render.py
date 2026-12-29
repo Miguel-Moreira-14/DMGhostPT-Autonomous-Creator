@@ -104,6 +104,7 @@ class Cut:
     animation: str="Nenhuma"
     strength: float=50
     easing: str="Linear"
+    game_view: bool=False  # Legacy projects only. Never duplicate the picture.
 
     @property
     def duration(self):

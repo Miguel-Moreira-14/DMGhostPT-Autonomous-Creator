@@ -128,6 +128,14 @@ def quality(path, p):
 
 
 def timeline(c, dna, media, candidate, format, captions):
+    if format == "9:16":
+        if media["height"] <= media["width"]:
+            raise ValueError("É necessário o vídeo vertical do Aitum. A fonte horizontal serve apenas para análise.")
+        cut = Cut(media["path"], candidate.end, candidate.start, captions=captions)
+        native = "9:16" if media["width"]*16 == media["height"]*9 else "Original"
+        p = Project([cut], native, c["fps"], resolution=c["resolution"] if native=="9:16" else "Projeto")
+        p.validate()
+        return p
     e = candidate.events[0]
     t = e["at"]
     start = candidate.start
@@ -286,7 +294,22 @@ class Pipeline:
         if digest(media["path"]) != asset:
             raise ValueError("Fonte alterada")
         if media.get("height",0)>media.get("width",0):
-            l.log("Vídeo vertical disponível no editor · análise de HUD apenas na fonte horizontal")
+            from studio_editorial import native_moments
+            live = [json.loads(r[0]) for r in l.rows(
+                "select payload from items where type='LiveCandidate' and asset='live'")]
+            picks = native_moments(media, live, c)
+            if not picks:
+                l.log("Aitum · original disponível no editor, sem eventos sincronizados")
+                return
+            from studio_hud import persist_queue
+            for i, pick in enumerate(persist_queue(l,asset,picks,c,settings["IA"])):
+                key = asset+"-native-"+str(i)
+                l.put(key,asset,pick)
+                if pick.start == 0 and pick.end == media["duration"]:
+                    l.log("Backtrack completo · original disponível sem duplicação")
+                    continue
+                project = self.engines.edit(c,dna,media,pick,"9:16",[])
+                self.queue(asset,key,project,settings)
             return
         ai = self.engines.providers(settings["IA"])
         self.engines.observe(l, asset, media, ai, self.stop)
@@ -325,6 +348,9 @@ class Pipeline:
             settings["IA"]["dedup_seconds"],
             **({"profile":c} if self.engines.select is direct else {}),
         )
+        if self.engines.select is direct:
+            from studio_editorial import editorial
+            picks = editorial(picks, events, observations, matches, media["duration"], c)
         from studio_hud import persist_queue
         picks = persist_queue(l,asset,picks,c,settings["IA"])
         if not picks:
@@ -333,13 +359,7 @@ class Pipeline:
             l.checkpoint(asset)
             id = asset + "-" + str(i)
             l.put(id, asset, pick)
-            caps = []
-            if dna["subtitles"] and media["audio"]:
-                caps = ai.captions(Cut(media["path"], pick.end, pick.start, track=2 if media["audio"]==3 else 1))
-            for format in ("9:16",):
-                l.checkpoint(asset)
-                p = self.engines.edit(c, dna, media, pick, format, caps)
-                self.queue(asset, id, p, settings)
+        l.log("Análise horizontal concluída · para exportar, usa o original vertical do Aitum")
 
     def queue(self, asset, candidate, p, settings=None):
         p.validate()
@@ -395,6 +415,8 @@ class Pipeline:
         if project.get("sha256") and digest(project["path"]) != project["sha256"]:
             raise ValueError("Projeto alterado depois de entrar na fila")
         p = Project.load(project["path"])
+        if p.format == "9:16" and any(c.game_view or probe(c.path)[0] >= probe(c.path)[1] for c in p.cuts):
+            raise ValueError("Projeto antigo sem fonte vertical do Aitum. Abre o original vertical.")
         asset = l.rows("select asset from items where id=?", key)[0][0]
         if digest(l.get(asset)["path"]) != asset:
             raise ValueError("Conteúdo original alterado")

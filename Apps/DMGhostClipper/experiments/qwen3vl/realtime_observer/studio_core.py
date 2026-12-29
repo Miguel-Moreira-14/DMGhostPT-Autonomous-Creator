@@ -495,6 +495,12 @@ class Library:
         clips = ""
         if c["archive_root"]:
             role, clips = locate(p, c["archive_root"], role)
+            from studio_archive import daily_recording, safe_directory, DAY
+            if (role == "backtrack" and h > w and DAY.fullmatch(p.parent.name)
+                    and p.parent.parent == Path(c["archive_root"]).resolve()
+                    and daily_recording(p, d)):
+                role = "game"
+                clips = str(safe_directory(p.parent.parent, p.parent / p.stem[-8:] / "Clips"))
         media = MediaAsset(path, d, w, h, a, role, path, clips)
         self.put(asset, asset, media)
         if not Path(self.get(asset)["path"]).exists():
@@ -508,7 +514,7 @@ class Library:
         for token, at in self.rows(
             "select token,at from requests where status in ('accepted','unknown','expired')"
         ):
-            if token in p.stem and mtime / 1e9 >= at - 2:
+            if h > w and token == p.stem and mtime / 1e9 >= at - 2:
                 self.change(
                     "update requests set status='verified',path=? where token=?",
                     path,

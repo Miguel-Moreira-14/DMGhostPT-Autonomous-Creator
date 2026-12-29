@@ -316,7 +316,7 @@ HELP={
  "voice":"Descreve o tom dos títulos, por exemplo, descontraído ou competitivo.",
  "look":"Aspeto das cores na imagem final.",
  "zoom":"Ampliação do momento principal entre 1 e 3 vezes.",
- "fill":"Preenche o formato cortando as margens. Pode ocultar informação do jogo.",
+ "fill":"A montagem vertical do Aitum mantém o enquadramento original. Esta opção só afeta outras edições.",
  "transition":"Efeito entre partes do vídeo.",
  "cover_time":"Posição da imagem de capa no vídeo, do início até ao fim.",
  "intro":"Vídeo opcional antes da jogada.",

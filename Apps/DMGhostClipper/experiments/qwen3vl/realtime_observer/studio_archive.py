@@ -72,3 +72,13 @@ def classify(p, kind, settings):
     ):
         return "backtrack"
     return "game"
+
+
+def daily_recording(path, duration):
+    """Aitum uses the same filename template for recordings and replay saves."""
+    if not re.fullmatch(r"Backtrack-\d\d-\d\d-\d\d", path.stem, re.I):
+        return False
+    stat = path.stat()
+    # Windows birth time precedes the end by the capture duration for a
+    # recording. A replay is written in a burst after the save request.
+    return duration >= 5 and abs(stat.st_mtime - stat.st_ctime - duration) <= 2

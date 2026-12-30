@@ -225,7 +225,7 @@ class Production(unittest.TestCase):
             raise RuntimeError("encoder")
 
         renderer.return_value.render.side_effect = fail
-        with patch.object(Project, "load", return_value=Mock()):
+        with patch.object(Project, "load", return_value=Mock(cuts=[Mock(start=0)])):
             l.step(Pipeline(l, engines=Engines(renderer=renderer)).handlers)
         self.assertEqual(l.rows("select error from jobs")[0][0], "encoder")
         self.assertFalse(list((l.home / "exports").glob("*.mp4")))

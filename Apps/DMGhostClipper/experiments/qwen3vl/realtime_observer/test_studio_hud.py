@@ -52,6 +52,56 @@ class HudTests(unittest.TestCase):
             self.assertEqual(lib.get("asset:rank:1")["status"],"pending")
             lib.db.close()
 
+    def replay_queue(self, starts, deadlines):
+        cap=Capture(Mock())
+        cap.lib.settings.return_value={"IA":{"multimodal":"","vision":""}}
+        cap.backtrack=Mock(side_effect=["DMG-one","DMG-two"])
+        cap.log_candidate=Mock()
+        cap.pending=[dict(id=str(n),start=start,at=start+10,due=due,buffer=30)
+                     for n,(start,due) in enumerate(zip(starts,deadlines))]
+        return cap
+
+    def test_consecutive_kills_share_one_file_but_keep_both_events(self):
+        cap=self.replay_queue([0,2],[20,22])
+        cap.flush_pending({},20)
+        cap.backtrack.assert_not_called()
+        cap.flush_pending({},22)
+        cap.backtrack.assert_called_once()
+        self.assertFalse(cap.pending)
+        events=[call.args[0] for call in cap.log_candidate.call_args_list]
+        self.assertEqual([(x["id"],x["token"]) for x in events],
+                         [("0","DMG-one"),("1","DMG-one")])
+
+    def test_never_delay_if_preroll_or_deadline_at_risk(self):
+        for starts,deadlines in [([0,7],[26,28]),([0,5],[20,25])]:
+            cap=self.replay_queue(starts,deadlines)
+            cap.flush_pending({},deadlines[0])
+            cap.backtrack.assert_called_once()
+            cap.flush_pending({},deadlines[1])
+            self.assertEqual(cap.backtrack.call_count,2)
+
+    def test_flush_at_end_uses_one_replay_without_waiting(self):
+        cap=self.replay_queue([0,1,3],[20,20,20])
+        cap.flush_pending({},20)
+        self.assertEqual(cap.log_candidate.call_count,3)
+        cap.backtrack.assert_called_once()
+
+    def test_fight_with_late_badge(self):
+        cap=self.replay_queue([0,6,10,23],[24,30,34,47])
+        for i,x in enumerate(cap.pending):
+            x.update(at=x["start"]+17,kind="elimination" if i<3 else "squad_wipe",
+                     hit={"ordinal":19+i} if i<3 else None)
+        for t in (24,30,34,47):
+            cap.flush_pending({},t)
+        cap.backtrack.assert_called_once()
+        events=[call.args[0] for call in cap.log_candidate.call_args_list]
+        self.assertEqual(len(events),4)
+        self.assertTrue(events[-1]["support_only"])
+        from studio_editorial import native_moments
+        picks=native_moments(dict(path="DMG-one.mp4",duration=30,height=1920,width=1080,
+                                  role="backtrack"),events,{})
+        self.assertEqual([x["at"] for x in picks[0].events],[13,19,23])
+
     def test_expired_and_unavailable(self):
         cap=Capture(Mock())
         cap.lib.settings.return_value={"IA":{"multimodal":"","vision":""}}

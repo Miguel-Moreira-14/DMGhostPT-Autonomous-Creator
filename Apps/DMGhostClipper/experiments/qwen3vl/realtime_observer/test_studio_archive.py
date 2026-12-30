@@ -101,7 +101,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(digest(game / p.name), a)
         self.assertEqual(digest(p), a)
         self.assertEqual(len(list(self.root.rglob(p.name))), 1)
-        self.assertFalse(list((game / "Clips").glob("*/video.mp4")))
+        self.assertFalse(list((game / "Clips").glob("*/*.mp4")))
         import json, os
         from studio_core import run
         vertical = game / "Aitum.mp4"
@@ -119,12 +119,12 @@ class ArchiveTests(unittest.TestCase):
         while l.step(pipe.handlers):
             pass
         self.assertFalse(l.rows("select error from jobs where status='failed'"))
-        self.assertFalse(list((game / "Clips").glob("*/video.mp4")))
+        self.assertFalse(list((game / "Clips").glob("*/*.mp4")))
         from studio_matches import manual,decide
         decide(l,manual(l,digest(vertical))["id"],"queued")
         while l.step(pipe.handlers):
             pass
-        self.assertEqual(len(list((game / "Clips").glob("*/video.mp4"))), 1)
+        self.assertEqual(len(list((game / "Clips").glob("*/*.mp4"))), 1)
         for t in (10, 15):
             for folder, role in dated_folders(self.root):
                 l.scan(folder, 2, t, role)

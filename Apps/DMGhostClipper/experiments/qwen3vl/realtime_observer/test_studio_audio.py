@@ -41,3 +41,16 @@ class AudioTests(unittest.TestCase):
                 out=Path(tmp)/f"solo-{track}.mp4"
                 Job().render(Project([Cut(str(source),1,track=track)]),out)
                 self.assertEqual(probe(out)[3],1)
+
+
+class ExportTests(unittest.TestCase):
+    def test_audio_union(self):
+        from studio_pipeline import merge_words
+        self.assertEqual(merge_words([[3,4,"Olá"]],[[1,2,"Ready"]],[[3.1,4,"Olá"],[5,6,"Go"]]),
+                         [[1,2,"Ready"],[3,4,"Olá"],[5,6,"Go"]])
+
+    def test_name(self):
+        from studio_pipeline import video_name
+        name="Original-2026-12-30_23-59-58.mp4"
+        self.assertEqual(video_name(name,True),"2026-12-30_23-59-58_Melhores-momentos.mp4")
+        self.assertEqual(video_name(name,False,4),"2026-12-31_00-00-02_Clip.mp4")

@@ -10,6 +10,19 @@ import clip_effects as fx
 
 
 class TimingTests(unittest.TestCase):
+    def test_pause_splits_highlights(self):
+        c=Cut("a",6,style="Realce",captions=[[0,.3,"Um"],[.4,.7,"dois"],[3,3.3,"Três"],
+                                             [3.3,3.6,"fim."],[3.6,4,"Outra"]])
+        rows=[r for r in fx.animated(Project([c]),"&H0000FFFF",1080,1920).splitlines()
+              if r.startswith("Dialogue:")]
+        self.assertEqual(len(rows),6)
+        self.assertNotIn("Três",rows[0])
+        self.assertNotIn("Outra",rows[4])
+        self.assertIn(r"\1c&HFFFFFF&",rows[0])
+        self.assertIn(r"\bord3.5\shad1}Um",rows[0])
+        self.assertNotIn("bord3.5",rows[1])
+        self.assertIn(r"\bord3.5\shad1}dois",rows[2])
+
     def test_timing(self):
         a=Cut("a",4,start=1,speed=1.5,transition="Dissolver",seconds=.5,
               captions=[[1,1.3,"Um"],[1.9,2.2,"Dois"]],style="Realce")

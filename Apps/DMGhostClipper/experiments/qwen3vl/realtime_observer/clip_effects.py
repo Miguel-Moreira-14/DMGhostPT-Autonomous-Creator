@@ -108,15 +108,37 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             parts=clean(text).split()
             dt=(end-t)/len(parts)
             words.extend((t+j*dt,t+(j+1)*dt,word) for j,word in enumerate(parts))
-        for i,(a,b,word) in enumerate(words):
-            if c.style=="Palavra pop":
+        if c.style=="Palavra pop":
+            for a,b,word in words:
                 text=r"{\fscx74\fscy74\t(0,85,\fscx112\fscy112)\t(85,150,\fscx100\fscy100)\fad(18,30)}"+word
-            else:
-                start=i-i%4
-                highlight="&H0050FF&" if color=="&H0000FFFF" else "&H00FFFF&"
-                text=" ".join((r"{\c"+highlight+r"\fscx110\fscy110}"+s+r"{\rMain}") if k==i else s
-                              for k,(_,_,s) in enumerate(words[start:start+4],start))
-            events.append(line(a,b,text))
+                events.append(line(a,b,text))
+            continue
+        groups=[]
+        for word in words:
+            if (not groups
+                    or word[0]-groups[-1][-1][1]>=.4-1e-6
+                    or groups[-1][-1][2].endswith((".","!","?","…"))):
+                groups.append([])
+            groups[-1].append(word)
+        white=r"{\1c&HFFFFFF&\3c&H101010&}"
+        active=r"{\1c&HFFFFFF&\3c&HD32B71&\bord3.5\shad1}"
+        chunks=[]
+        for phrase in groups:
+            # Balance five-word phrases as 3+2 instead of leaving a word alone.
+            while phrase:
+                count=3 if len(phrase)==5 else 4
+                group,phrase=phrase[:count],phrase[count:]
+                chunks.append(group)
+        for group in chunks:
+            for i,(a,b,_) in enumerate(group):
+                following=group[i+1][0] if i+1<len(group) else b
+                b=min(b,following)
+                text=" ".join((active if j==i else white)+word+r"{\rMain}"
+                              for j,(_,_,word) in enumerate(group))
+                if b>a:
+                    events.append(line(a,b,text))
+                if following-b>=.01:
+                    events.append(line(b,following,white+" ".join(w for _,_,w in group)))
     return header+"".join(events)
 
 

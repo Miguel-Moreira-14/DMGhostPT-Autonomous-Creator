@@ -6,6 +6,9 @@ from PIL import Image
 from studio_hud import Tracker, inspect_hud, regions
 
 
+COMBAT = {"elimination","double_kill","triple_kill","quad_kill","multi_kill","squad_wipe"}
+
+
 def protect(text, decode=False):
     # DPAPI CurrentUser through the Windows PowerShell framework. Secret only on stdin.
     op = "Unprotect" if decode else "Protect"
@@ -190,9 +193,33 @@ class Capture:
         return im.resize((1920,1080)),frame
 
     def flush_pending(self,c,now):
-        for item in self.pending[:]:
-            if now<item["due"]:
-                continue
+        # Aitum can acknowledge a second save while the first is still writing
+        # and produce only one file. Share a replay, never the kill evidence.
+        ordered = sorted(self.pending, key=lambda x: x["due"])
+        if not ordered or ordered[0]["due"] > now:
+            return
+        due = [x for x in ordered if x["due"] <= now]
+        # Allow a second HUD reading to arrive before committing a lone kill.
+        if (len(ordered)==1 and due[0].get("hit") and not self.finished_at
+                and now < min(due[0]["due"]+3, due[0]["at"]+due[0]["buffer"]-10)):
+            return
+        if len(due) < len(ordered):
+            following = ordered[len(due)]["due"]
+            # Keep two seconds for keyframe rounding, plus one polling interval.
+            # For a known fight keep at least seven seconds before the first
+            # kill. Never wait beyond the safe replay window or for manual saves.
+            group = due + [ordered[len(due)]]
+            if (all(x.get("kind") in COMBAT for x in group)
+                    and following <= ordered[0]["due"] + 13
+                    and all(following + 2.5 <= min(x["at"]-7, x["start"]+10) + x["buffer"]
+                            for x in due)):
+                return
+            if (following <= ordered[0]["due"] + 3
+                    and all(following + 2.5 <= x["start"] + x["buffer"] for x in due)):
+                return
+        token = None
+        recent = getattr(self, "_fight_save", None)
+        for item in due:
             self.pending.remove(item)
             # A full pre-roll may have expired while the kill itself is still buffered.
             if now-item.get("at",item["start"])>=item["buffer"]:
@@ -202,7 +229,18 @@ class Capture:
                     if now-item["start"]>item["buffer"]:
                         item["review"]=True
                         item["short_preroll"]=True
-                    item["token"]=self.backtrack(c)
+                    # A late medal is supporting evidence, not another kill.
+                    badge = item.get("kind") in COMBAT and not item.get("hit")
+                    if badge and recent and 0 <= item["at"]-recent[0] <= 16:
+                        item["token"] = recent[1]
+                        item["support_only"] = True
+                    else:
+                        if token is None:
+                            token = self.backtrack(c)
+                        item["token"] = token
+                        item["saved_at"] = now
+                        if item.get("kind") in COMBAT:
+                            self._fight_save = (item["at"], token)
                     item["status"]="pedido enviado · verificar ficheiro"
                 except Exception as exc:
                     item["status"]="sem gravação · Aitum indisponível · "+str(exc)
@@ -259,6 +297,7 @@ class Capture:
                     self.moment_count = 0
                     self.tracker=Tracker()
                     self.last_signal.clear()
+                    self._fight_save = None
                     self.activity_event("Jogo iniciado","ok")
                 if event == "started" and not self.recording:
                     self.command("StartRecord",c)
@@ -411,7 +450,8 @@ class Capture:
             raise ValueError("Verifica OBS e a pasta Backtrack")
         if not self.obs.get_aitum_status(*c["canvas"]).get("backtrack"):
             raise ValueError("Backtrack inativo")
-        token = "DMG-" + uuid.uuid4().hex
+        from datetime import datetime
+        token = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f_Backtrack")
         self.lib.change(
             "insert into requests values(?,?,'unknown','')", token, time.time()
         )

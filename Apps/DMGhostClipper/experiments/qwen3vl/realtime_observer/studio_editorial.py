@@ -84,16 +84,15 @@ def native_moments(media, live, config):
     if media["height"] <= media["width"]:
         return []
     if media["role"] == "backtrack":
-        for item in live:
-            token = item.get("token")
-            if token and token == path.stem:
-                # The file closes after the request. Preserve both margins when uncalibrated.
-                after = max(0, item["due"] - item["at"])
-                at = max(0, duration-after)
-                event = dict(kind=item["kind"], at=at, source="Aitum", evidence="{}")
-                start = 0 if item.get("review",True) else max(0, duration-(item["due"]-item["start"]))
-                return [HighlightCandidate(start,duration,100,"Backtrack Aitum",[event])]
-        return []
+        shared = [x for x in live if x.get("token")==path.stem and not x.get("support_only")]
+        if not shared:
+            return []
+        saved = max(x.get("saved_at",x["due"]) for x in shared)
+        events = [dict(kind=x["kind"],at=max(0,duration-max(0,saved-x["at"])),
+                       source="Aitum",evidence="{}") for x in sorted(shared,key=lambda x:x["at"])]
+        start = 0 if any(x.get("review",True) for x in shared) else max(
+            0,duration-saved+min(x["start"] for x in shared))
+        return [HighlightCandidate(start,duration,100,"Backtrack Aitum",events)]
     st = path.stat()
     if abs(st.st_mtime-st.st_ctime-duration)>2:
         return []

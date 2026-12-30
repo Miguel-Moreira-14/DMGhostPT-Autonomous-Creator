@@ -124,7 +124,9 @@ class MatchTests(unittest.TestCase):
         self.assertEqual([p.start for p in montage_order(picks,20)],[2,20])
         p=Project([Cut("x",12,2),Cut("x",30,20,style="Realce",captions=[[21,21.5,"Olá"]])])
         self.assertIn("00:00:11,000",p.srt())
-        self.assertIn("fscx110",fx.animated(p,"&H0000FFFF",1080,1920))
+        ass=fx.animated(p,"&H0000FFFF",1080,1920)
+        self.assertIn(r"\1c&HFFFFFF&\3c&HD32B71&",ass)
+        self.assertIn("0:00:11.00,0:00:11.50",ass)
 
 class ConfirmationWindow(unittest.TestCase):
     def test_buttons_and_single_window(self):

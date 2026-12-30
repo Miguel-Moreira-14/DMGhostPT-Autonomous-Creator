@@ -6,6 +6,29 @@ from PIL import Image
 import copy
 
 
+def video_name(source, montage, start=0):
+    import re
+    from datetime import datetime, timedelta
+    source = Path(source)
+    stamp = re.search(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}",source.stem)
+    try:
+        when = datetime.strptime(stamp.group(),"%Y-%m-%d_%H-%M-%S") if stamp else datetime.fromtimestamp(source.stat().st_ctime)
+    except ValueError:
+        when = datetime.fromtimestamp(source.stat().st_ctime)
+    if not montage:
+        when += timedelta(seconds=start)
+    return when.strftime("%Y-%m-%d_%H-%M-%S") + ("_Melhores-momentos.mp4" if montage else "_Clip.mp4")
+
+
+def merge_words(*tracks):
+    # Prefer isolated voices. Fill gaps from the mix without repeating the same speech.
+    words = []
+    for track in tracks:
+        extra = [w for w in track if not any(w[0]<b and a<w[1] for a,b,_ in words)]
+        words.extend(extra)
+    return sorted(words)
+
+
 def slice_words(words,start,end):
     return [[max(start,a),min(end,b),text] for a,b,text in words
             if start <= (a+b)/2 < end and .01 < b-a < 2.5]
@@ -392,30 +415,40 @@ class Pipeline:
                 stage(f"A transcrever {i+1}/{len(selected)}")
                 local=settings["IA"]["speech"]=="faster-whisper-base"
                 pt=local and any(lang.lower().startswith("pt") for lang in dna.get("languages",["pt-PT"]))
-                cache=f"{asset}:speech:v2:{settings['IA']['speech']}:{pt}:{pick.start}:{pick.end}"
+                cache=f"{asset}:speech:all-v3:{settings['IA']['speech']}:{pt}:{pick.start}:{pick.end}"
                 rows=l.rows("select payload from items where id=?",cache)
                 if rows:
                     cut.captions=json.loads(rows[0][0])
                 else:
                     voice=copy.copy(cut)
-                    voice.track=2 if media["audio"]==3 else 1
+                    voice.track=1
                     try:
                         speech=Job()
-                        if pt and media["audio"]==3 and media["duration"]<=1800:
-                            # Sparse speech needs context. Decode the isolated mic just once.
+                        if local and media["audio"]==3:
                             if transcript is None:
-                                voice.start,voice.end=0,media["duration"]
-                                transcript=speech.transcribe(voice,words=True,portuguese=True)
-                                review_transcript=speech.review_speech
-                                windows=getattr(speech,"speech_windows",[])
-                            cut.captions=slice_words(transcript,cut.start,cut.end)
-                            speech.review_speech=review_transcript
-                            if not cut.captions and any(cut.start <= (a+b)/2 < cut.end for a,b in windows):
-                                voice.start=max(0,cut.start-3)
-                                voice.end=min(media["duration"],cut.end+3)
-                                retry=speech.transcribe(voice,words=True,portuguese=True)
-                                cut.captions=slice_words(retry,cut.start,cut.end)
-                                speech.review_speech=True
+                                transcript = {}
+                            parts = []
+                            review = False
+                            for track in (2,3,1):
+                                voice.track = track
+                                voice.start,voice.end = max(0,cut.start-3),min(media["duration"],cut.end+3)
+                                if track==2 and media["duration"]<=1800:
+                                    if track not in transcript:
+                                        voice.start,voice.end=0,media["duration"]
+                                        lines=speech.transcribe(voice,words=True,portuguese=pt)
+                                        transcript[track]=(lines,speech.review_speech)
+                                    lines,flag=transcript[track]
+                                    review |= flag
+                                    words=slice_words(lines,cut.start,cut.end)
+                                    if words:
+                                        parts.append(words)
+                                        continue
+                                    voice.start,voice.end=max(0,cut.start-3),min(media["duration"],cut.end+3)
+                                lines=speech.transcribe(voice,words=True,portuguese=pt and track==2)
+                                review |= speech.review_speech
+                                parts.append(slice_words(lines,cut.start,cut.end))
+                            cut.captions=merge_words(*parts)
+                            speech.review_speech=review
                         else:
                             cut.captions=(speech.transcribe(voice,words=True,portuguese=pt)
                                 if local else ai.captions(voice))
@@ -513,7 +546,8 @@ class Pipeline:
             )
             settings["Configurações"]["encoder"] = options["encoder"]
         dna = project.get("dna") or settings["Content DNA"]
-        path = folder / "video.mp4"
+        montage=l.rows("select id from montages where project=?",key)
+        path = folder / video_name(l.get(asset)["path"],bool(montage),p.cuts[0].start)
         if not path.exists():
             job = self.engines.renderer()
             job.amf = settings["Configurações"]["encoder"] == "amf"
@@ -533,7 +567,6 @@ class Pipeline:
                 tmp.unlink(missing_ok=True)
         else:
             qc = self.engines.check(path, p)
-        montage=l.rows("select id from montages where project=?",key)
         if montage:
             l.change("update montages set stage='Controlo de qualidade' where project=?",key)
             montage_checks(path,p)

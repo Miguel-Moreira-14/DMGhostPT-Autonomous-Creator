@@ -96,49 +96,58 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return f"Dialogue: 0,{stamp(a)},{stamp(max(a+.01,b))},Main,,0,0,0,,{text}\n"
     events=[]
     for offset,c in zip(starts(project.cuts),project.cuts):
-        words=[]
-        for a,b,text in sorted(c.captions):
-            if a>=c.end or b<=c.start or not text.strip():
+        upper={tuple(x) for x in c.upper_words} if c.style=="Realce" else set()
+        for lane in ([False,True] if upper else [False]):
+            position=""
+            if upper:
+                y=720-margin
+                if lane and any((a,word) not in upper and a<d+.35 and b>t-.35
+                                for a,b,word in c.captions for t,d,other in c.captions if (t,other) in upper):
+                    y=max(95,y-96)
+                position=r"{\pos("+str(round(360*w/h))+","+str(y)+")}"
+            words=[]
+            for a,b,text in sorted(c.captions):
+                if ((a,text) in upper)!=lane or a>=c.end or b<=c.start or not text.strip():
+                    continue
+                t=offset+(max(a,c.start)-c.start)/c.speed
+                end=offset+(min(b,c.end)-c.start)/c.speed
+                if c.style=="Estática":
+                    events.append(line(t,end,clean(text)))
+                    continue
+                parts=clean(text).split()
+                dt=(end-t)/len(parts)
+                words.extend((t+j*dt,t+(j+1)*dt,word) for j,word in enumerate(parts))
+            if c.style=="Palavra pop":
+                for a,b,word in words:
+                    text=r"{\fscx74\fscy74\t(0,85,\fscx112\fscy112)\t(85,150,\fscx100\fscy100)\fad(18,30)}"+word
+                    events.append(line(a,b,position+text))
                 continue
-            t=offset+(max(a,c.start)-c.start)/c.speed
-            end=offset+(min(b,c.end)-c.start)/c.speed
-            if c.style=="Estática":
-                events.append(line(t,end,clean(text)))
-                continue
-            parts=clean(text).split()
-            dt=(end-t)/len(parts)
-            words.extend((t+j*dt,t+(j+1)*dt,word) for j,word in enumerate(parts))
-        if c.style=="Palavra pop":
-            for a,b,word in words:
-                text=r"{\fscx74\fscy74\t(0,85,\fscx112\fscy112)\t(85,150,\fscx100\fscy100)\fad(18,30)}"+word
-                events.append(line(a,b,text))
-            continue
-        groups=[]
-        for word in words:
-            if (not groups
-                    or word[0]-groups[-1][-1][1]>=.4-1e-6
-                    or groups[-1][-1][2].endswith((".","!","?","…"))):
-                groups.append([])
-            groups[-1].append(word)
-        white=r"{\1c&HFFFFFF&\3c&H101010&}"
-        active=r"{\1c&HFFFFFF&\3c&HD32B71&\bord3.5\shad1}"
-        chunks=[]
-        for phrase in groups:
-            # Balance five-word phrases as 3+2 instead of leaving a word alone.
-            while phrase:
-                count=3 if len(phrase)==5 else 4
-                group,phrase=phrase[:count],phrase[count:]
-                chunks.append(group)
-        for group in chunks:
-            for i,(a,b,_) in enumerate(group):
-                following=group[i+1][0] if i+1<len(group) else b
-                b=min(b,following)
-                text=" ".join((active if j==i else white)+word+r"{\rMain}"
-                              for j,(_,_,word) in enumerate(group))
-                if b>a:
-                    events.append(line(a,b,text))
-                if following-b>=.01:
-                    events.append(line(b,following,white+" ".join(w for _,_,w in group)))
+            groups=[]
+            for word in words:
+                if (not groups
+                        or word[0]-groups[-1][-1][1]>=.4-1e-6
+                        or groups[-1][-1][2].endswith((".","!","?","…"))):
+                    groups.append([])
+                groups[-1].append(word)
+            white=r"{\1c&HFFFFFF&\3c&H101010&}"
+            active=r"{\1c&HFFFFFF&\3c&HD32B71&\bord3.5\shad1}"
+            chunks=[]
+            for phrase in groups:
+                # Balance five-word phrases as 3+2 instead of leaving a word alone.
+                while phrase:
+                    count=3 if len(phrase)==5 else 4
+                    group,phrase=phrase[:count],phrase[count:]
+                    chunks.append(group)
+            for group in chunks:
+                for i,(a,b,_) in enumerate(group):
+                    following=group[i+1][0] if i+1<len(group) else b
+                    b=min(b,following)
+                    text=" ".join((active if j==i else white)+word+r"{\rMain}"
+                                  for j,(_,_,word) in enumerate(group))
+                    if b>a:
+                        events.append(line(a,b,position+text))
+                    if following-b>=.01:
+                        events.append(line(b,following,position+white+" ".join(w for _,_,w in group)))
     return header+"".join(events)
 
 

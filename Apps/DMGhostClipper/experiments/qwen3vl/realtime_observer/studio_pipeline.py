@@ -20,6 +20,63 @@ def video_name(source, montage, start=0):
     return when.strftime("%Y-%m-%d_%H-%M-%S") + ("_Melhores-momentos.mp4" if montage else "_Clip.mp4")
 
 
+def victory_title(project, finale):
+    if not finale or project.format!="9:16":
+        return
+    at=finale.events[0]["at"]
+    for offset,cut in zip(fx.starts(project.cuts),project.cuts):
+        if cut.start==finale.start and cut.start<=at<cut.end:
+            length=min(3.2,(cut.end-at)/cut.speed)
+            if length>=.6:
+                project.layers.append(layers.Layer("Texto",offset+(at-cut.start)/cut.speed,
+                    length,text="VITÓRIA",width=46,y=40,font="Impact",tint="Ciano",
+                    fade=.14,animation="Subir",entrance=.25))
+            return
+
+
+def turbo_captions(cuts, tracks, model, pt=True):
+    """Transcribe selected material in a single offline worker, preserving simultaneous voices."""
+    import clip_render as cr, tempfile
+    with tempfile.TemporaryDirectory(prefix="Creator-speech-") as tmp:
+        job=Job()
+        streams=[2,3] if tracks==3 else [1]
+        for i,c in enumerate(cuts):
+            args=["ffmpeg","-v","error","-nostdin","-ss",str(c.start),"-i",c.path]
+            for track in streams:
+                filters="highpass=f=90" if track==2 else "highpass=f=200,lowpass=f=4000"
+                filters+=",acompressor=threshold=0.025:ratio=6:attack=3:release=100:makeup=5"
+                args+=["-t",str(c.end-c.start),"-map",f"0:a:{track-1}","-af",filters,
+                       "-ar","16000","-ac","1","-c:a","pcm_s16le",f"{i}-{track}.wav"]
+            args+=["-t",str(c.end-c.start),"-map",f"0:a:{streams[-1]-1}",
+                   "-af","highpass=f=140,lowpass=f=6000","-ac","2","-ar","16000",
+                   "-c:a","pcm_s16le",f"{i}-band.wav"]
+            job.run(args,tmp)
+            if c.end-c.start<=26:
+                lead=min(c.start,2)
+                job.run(["ffmpeg","-v","error","-nostdin","-ss",str(c.start-lead),"-i",c.path,
+                         "-t",str(c.end-c.start+lead+2),"-map",f"0:a:{streams[-1]-1}",
+                         "-af","highpass=f=180,lowpass=f=5100,acompressor=threshold=0.02:ratio=4:attack=3:release=100:makeup=6",
+                         "-ac","2","-ar","16000","-c:a","pcm_s16le",f"{i}-context.wav"],tmp)
+        folder=Path(tmp)
+        (folder/"plan.json").write_text(dump(dict(count=len(cuts),pt=pt,tracks=streams,lead=[min(c.start,2) for c in cuts])),"utf8")
+        job.run([str(cr.PYTHON),"-B",str(cr.WORKER),str(model),"plan.json","out.json","--montage"],tmp)
+        rows=json.loads((folder/"out.json").read_text("utf8"))
+    offset=0
+    for cut in cuts:
+        end=offset+cut.end-cut.start
+        cut.captions=[]
+        cut.upper_words=[]
+        for track,a,b,text in rows:
+            if offset<=(a+b)/2<end:
+                word=[cut.start+max(0,a-offset),min(cut.end,cut.start+b-offset),text]
+                if word[1]-word[0]>.01:
+                    cut.captions.append(word)
+                    if track==3:
+                        cut.upper_words.append([word[0],text])
+        cut.captions.sort()
+        offset=end
+
+
 def merge_words(*tracks):
     # Prefer isolated voices. Fill gaps from the mix without repeating the same speech.
     words = []
@@ -398,6 +455,10 @@ class Pipeline:
         from studio_editorial import combat_cuts
         if self.combat_only:
             picks = combat_cuts(picks,observations,matches)
+        from studio_editorial import victory_cut
+        finale=victory_cut(media,observations,events,req["budget"])
+        if finale:
+            picks.append(finale)
         selected = montage_order(picks,req["budget"])
         if not selected:
             raise ValueError("Sem momentos confirmados. Revê o original na biblioteca.")
@@ -408,8 +469,24 @@ class Pipeline:
                      f"{asset}:rank:{i}",asset,"CandidateQueue",1,dump(payload))
         cuts=[]
         transcript=None
+        turbo=l.home/"models/faster-whisper-large-v3-turbo"
+        ready=None
+        if (dna["subtitles"] and media["audio"] and settings["IA"]["speech"]=="faster-whisper-base"
+                and (turbo/"model.bin").is_file()):
+            stage("A transcrever localmente · Whisper Large v3 Turbo")
+            batch=[Cut(media["path"],x.end,x.start,fade=.08,style="Realce") for x in selected]
+            try:
+                turbo_captions(batch,media["audio"],turbo,
+                    any(lang.lower().startswith("pt") for lang in dna.get("languages",["pt-PT"])))
+                if any(cut.captions for cut in batch):
+                    ready=batch
+            except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
+                l.log("Whisper Turbo indisponível · a usar Base · "+str(exc),"warning")
         for i,pick in enumerate(selected):
             l.put(asset+"-montage-"+str(i),asset,pick)
+            if ready is not None:
+                cuts.append(ready[i])
+                continue
             cut=Cut(media["path"],pick.end,pick.start,fade=.08,style="Realce")
             if dna["subtitles"] and media["audio"] and settings["IA"]["speech"]:
                 stage(f"A transcrever {i+1}/{len(selected)}")
@@ -465,7 +542,8 @@ class Pipeline:
         if self.combat_only and w*16!=h*9:
             raise ValueError("Escolhe a gravação vertical 9:16 do Aitum para a montagem.")
         fmt="9:16" if w*16==h*9 else "16:9" if w*9==h*16 else "Original"
-        project=Project(cuts,fmt,c["fps"],resolution=c["resolution"] if fmt!="Original" else "Projeto")
+        project=Project(cuts,fmt,c["fps"],size=15 if ready else 17,resolution=c["resolution"] if fmt!="Original" else "Projeto")
+        victory_title(project,finale)
         stage(f"A renderizar · {len(cuts)} momentos · {duration(project):.1f} s")
         key=self.queue(asset,"",project,settings)
         l.change("update montages set project=?,state='rendering' where asset=?",key,asset)

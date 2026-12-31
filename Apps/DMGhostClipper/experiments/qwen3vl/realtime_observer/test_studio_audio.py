@@ -54,3 +54,66 @@ class ExportTests(unittest.TestCase):
         name="Original-2026-12-30_23-59-58.mp4"
         self.assertEqual(video_name(name,True),"2026-12-30_23-59-58_Melhores-momentos.mp4")
         self.assertEqual(video_name(name,False,4),"2026-12-31_00-00-02_Clip.mp4")
+
+
+class SpeechTests(unittest.TestCase):
+    def test_parallel_speech(self):
+        import clip_effects
+        cut=Cut("a",5,style="Realce",captions=[[1,1.5,"Teste"],[1.1,1.6,"Check"]],upper_words=[[1.1,"Check"]])
+        lines=clip_effects.animated(Project([cut]),"&H00FFFFFF",1080,1920).split("Dialogue:")[1:]
+        self.assertEqual(len(lines),2)
+        self.assertIn("578)",lines[0])
+        self.assertIn("482)",lines[1])
+        self.assertNotIn("Check",lines[0])
+
+    def test_mic_clock(self):
+        import runpy
+        from clip_render import WORKER
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy only available to worker")
+        worker=runpy.run_path(str(WORKER))
+        audio=np.zeros(16000*6)
+        audio[16000:20000]=.1
+        audio[80000:84000]=.1
+        chunk,ids,level=next(worker["mic_windows"]([audio]))
+        self.assertLess(len(chunk),32000)
+        span=worker["mic_time"](.8,2,ids,level)
+        self.assertAlmostEqual(span[0],5,places=1)
+
+    def test_voice_channel_and_context(self):
+        import runpy,wave
+        from types import SimpleNamespace
+        from clip_render import WORKER
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy only available to worker")
+        worker=runpy.run_path(str(WORKER))
+        tone=(np.sin(np.arange(32000)*.17)*4000).astype("<i2")
+        silent=np.zeros_like(tone)
+        with tempfile.TemporaryDirectory() as folder:
+            f=Path(folder)/"stereo.wav"
+            def render(left,right):
+                with wave.open(str(f),"wb") as w:
+                    w.setparams((2,2,16000,0,"NONE","NONE"))
+                    w.writeframes(np.stack((left,right),axis=1).tobytes())
+                return worker["voice_band"](f)
+            a=render(tone,silent)
+            b=render(silent,tone)
+            self.assertEqual(len(a),len(tone))
+            self.assertGreater(a.std(),.01)
+            self.assertTrue(np.allclose(a,b))
+            self.assertFalse(render(silent,silent).any())
+            model=Mock()
+            rows=[[3,10,10.3,"Hello"],[3,10.3,10.6,"word"]]
+            words=[SimpleNamespace(start=1,end=1.3,word="Hello",probability=.9),
+                   SimpleNamespace(start=1.3,end=1.6,word="world",probability=.9)]
+            phrase=SimpleNamespace(words=words,text="Hello world",avg_logprob=-.3,no_speech_prob=.05)
+            model.transcribe.return_value=([phrase],None)
+            refine=worker["refine_calls"]
+            self.assertEqual(refine(model,rows,f,10,1,1)[-1][-1],"world")
+            self.assertEqual(refine(model,rows,f,10,1,1.1),rows)
+            words[0].probability=.2
+            self.assertEqual(refine(model,rows,f,10,1,1),rows)

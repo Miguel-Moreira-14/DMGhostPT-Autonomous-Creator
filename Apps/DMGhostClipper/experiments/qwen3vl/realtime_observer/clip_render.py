@@ -104,6 +104,7 @@ class Cut:
     animation: str="Nenhuma"
     strength: float=50
     easing: str="Linear"
+    upper_words: list=field(default_factory=list)
     game_view: bool=False  # Legacy projects only. Never duplicate the picture.
 
     @property

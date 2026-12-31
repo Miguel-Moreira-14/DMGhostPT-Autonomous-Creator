@@ -163,3 +163,47 @@ def montage_order(picks, budget):
         seen[kind] = seen.get(kind,0)+1
         budget -= p.end-p.start
     return sorted(chosen,key=lambda p:p.start)
+
+def victory_cut(media, observations, events, budget):
+    """Confirm the finale even when the vertical crop hides the V and Y."""
+    import re, subprocess
+    from clip_render import FLAGS
+    duration=media["duration"]
+    if media.get("role")=="backtrack":
+        return None
+    tail=[x for x in observations if duration-120<=x["at"]<duration]
+    def safe(t):
+        return not any(re.search(r"ENEMY\s+VICTORY|SPECTATING|KILLCAM|DERROTA|DEFEAT",o["text"],re.I)
+                       for o in tail if t-4<=o["at"]<=t+5)
+    times=[x["at"] for x in events if x["kind"]=="victory" and x["at"]>=duration-120
+           and x.get("review") not in ("rejected","unconfirmed") and safe(x["at"])]
+    if not times and media["height"]>media["width"]:
+        wipes=[o["at"] for o in tail if re.search(r"SQUAD WIP|EQUIPA ELIMINADA",o["text"],re.I)
+               and safe(o["at"]) and any(o["at"]<s["at"]<=o["at"]+8 and
+               re.search(r"SCOREBOARD|CLASSIFICAÇÃO",s["text"],re.I) for s in tail)]
+        if wipes:
+            start=max(wipes)
+            cmd=["ffmpeg","-v","error","-nostdin","-ss",str(start),"-i",media["path"],
+                 "-t","5","-an","-vf","fps=8,scale=216:384","-pix_fmt","gray","-f","rawvideo","-"]
+            try:
+                raw=subprocess.check_output(cmd,timeout=30,creationflags=FLAGS,stderr=subprocess.PIPE)
+            except (OSError,subprocess.SubprocessError):
+                return None
+            size=216*384
+            # Vertical strokes of C, T, O and R separated by dark gutters.
+            for i in range(len(raw)//size):
+                frame=raw[i*size:(i+1)*size]
+                def stroke(x):
+                    return max(sum(frame[y*216+j]>195 for y in range(237,282,3))
+                               for j in range(x-3,x+4))
+                if (all(stroke(x)>=12 for x in (24,95,139,167,200))
+                        and all(stroke(x)<=3 for x in (37,67,113,153,184))):
+                    times.append(start+i/8)
+            if len(times)<2:
+                return None
+    if not times or budget<4:
+        return None
+    at=min(times)
+    end=min(duration,at+min(4,budget*.4))
+    return HighlightCandidate(max(0,at-min(6,budget-(end-at))),end,1000,"Vitória",
+                              [dict(kind="victory",at=at,source="HUD final",evidence="{}")])

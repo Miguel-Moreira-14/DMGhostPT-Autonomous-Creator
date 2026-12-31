@@ -130,6 +130,8 @@ def combat_cuts(picks, observations, matches=()):
         floor=next((m.start for m in matches if m.start<=first<m.end),0)
         start=max(floor,max(pick.start,first-4.5)-2.0)
         end=min(pick.end,last+1.6)
+        ceiling=next((m.end for m in matches if m.start<=last<m.end),float("inf"))
+        end=min(ceiling,max(end,max(e.get("double_until",0) for e in hits)))
         if first-start<.5 or end-last<.35:
             continue
         text=" ".join(o["text"].upper() for o in observations if start<=o["at"]<end)

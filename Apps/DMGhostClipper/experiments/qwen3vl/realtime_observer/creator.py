@@ -559,7 +559,8 @@ class App(tk.Tk):
         if not any(e.get("source")=="HUD ordinal" for e in events):
             from studio_hud import recorded_cards
             events.extend(recorded_cards(items("Observation")))
-        summary = kill_summary(events)
+        from studio_hud import include_recovered
+        summary = kill_summary(include_recovered(events,items("CandidateQueue")))
         messagebox.showinfo("HUD · gravação selecionada",
             f"Total estimado: {summary['total']}\n"
             f"Ordinais lidos: {summary['direct']}\n"

@@ -200,6 +200,101 @@ def recorded_cards(observations):
                        evidence=json.dumps(hit),confidence=hit["confidence"])
 
 
+def gap_frames(path, start, end, rate=4):
+    """Read the central kill ribbon from an Aitum portrait game view."""
+    graph = f"fps={rate},scale=1080:1920,crop=160:32:460:1688,format=gray"
+    with subprocess.Popen(["ffmpeg","-v","error","-nostdin","-ss",str(start),
+            "-i",str(path),"-t",str(end-start),"-vf",graph,"-f","rawvideo","-"],
+            stdout=subprocess.PIPE) as proc:
+        try:
+            index=0
+            while data:=proc.stdout.read(160*32):
+                yield start+(index+.5)/rate,Image.frombytes("L",(160,32),data)
+                index+=1
+            if proc.wait():
+                raise RuntimeError("Erro ao reler o HUD vertical")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def recover_gaps(media,events,observations,worker_factory,check=lambda:None):
+    """Only add missing ordinals seen on independent frames between known hits."""
+    import json
+    from contextlib import closing
+    anchors=[]
+    for e in sorted(events,key=lambda e:e["at"]):
+        if e.get("source")!="HUD ordinal" or e.get("review") in ("rejected","unconfirmed"):
+            continue
+        hit=json.loads(e.get("evidence") or "{}")
+        if hit.get("ordinal"):
+            anchors.append((e,hit["ordinal"]))
+    blocked={int(o["at"]) for o in observations if re.search(
+        r"KILLCAM|SPECTATING|PRE.MATCH|WARM[ -]?UP|GAME STARTS IN",o["text"],re.I)}
+    extra=[]
+    for (prev,n),(next_event,m) in zip(anchors,anchors[1:]):
+        if m<=n+1 or next_event["at"]<=prev["at"]:
+            continue
+        tracker=Tracker()
+        tracker.last=n
+        with closing(worker_factory()) as worker, closing(gap_frames(
+                media["path"],prev["at"],next_event["at"])) as frames:
+            for t,box in frames:
+                check()
+                if int(t) in blocked:
+                    tracker.hits.clear()
+                    continue
+                edge=ImageChops.subtract(box,ImageChops.offset(box,2,0))
+                if sum(edge.histogram()[55:])<45:
+                    continue
+                text=read(worker,enlarged(box,4))
+                match=re.search(r"\b(\d{1,2})\s*(ST|ND|RD|TH)\s*KILL\b",text.upper())
+                if not match or not n<int(match[1])<m:
+                    continue
+                hit=tracker.observe(t,dict(raw=text,ordinal=int(match[1]),counter=None))
+                if hit:
+                    hit["recovered"]=True
+                    extra.append(dict(at=hit["at"],kind="elimination",source="HUD ordinal",
+                                      confidence=hit["confidence"],evidence=json.dumps(hit)))
+                    if hit["ordinal"]==m-1:
+                        break
+        if tracker.last!=n or m!=n+2:
+            continue
+        # A simultaneous double can jump straight to the second number.
+        badge=next((e for e in events if e["kind"]=="double_kill"
+                    and e.get("review") not in ("rejected","unconfirmed")
+                    and 0<=e["at"]-next_event["at"]<=8
+                    and not any(next_event["at"]<a["at"]<=e["at"] for a,_ in anchors)),None)
+        hit=json.loads(next_event["evidence"])
+        if badge and hit.get("counter_match") and hit.get("gap")==[n+1]:
+            next_event["double_until"]=min(media["duration"],badge["at"]+1.4)
+            next_event["paired_ordinal"]=n+1
+    return extra
+
+
+def include_recovered(events,queue):
+    """Combine the recording evidence with second-pass readings, once per card."""
+    import json
+    result=list(events)
+    indexes={(e["at"],e["source"]):i for i,e in enumerate(result)
+             if e.get("source")=="HUD ordinal"}
+    for row in queue:
+        if row.get("status")!="selected":
+            continue
+        for e in row["candidate"]["events"]:
+            if e.get("source")!="HUD ordinal":
+                continue
+            key=e["at"],e["source"]
+            if key in indexes:
+                i=indexes[key]
+                if e.get("paired_ordinal"):
+                    result[i]=dict(result[i],paired_ordinal=e["paired_ordinal"])
+            elif json.loads(e.get("evidence") or "{}").get("recovered"):
+                indexes[key]=len(result)
+                result.append(e)
+    return result
+
+
 def kill_summary(events):
     """Treat counter jumps as unlocated evidence, never individual combat events."""
     import json
@@ -213,9 +308,12 @@ def kill_summary(events):
         except (ValueError,TypeError):
             continue
         if isinstance(hit,dict) and hit.get("ordinal"):
-            hits.append(dict(hit,at=e["at"]))
+            hits.append(dict(hit,at=e["at"],paired=e.get("paired_ordinal")))
     inferred = []
     for prev,hit in zip(hits,hits[1:]):
+        if hit.get("paired")==prev["ordinal"]+1 and hit["ordinal"]==prev["ordinal"]+2:
+            inferred.append(hit["paired"])
+            continue
         gap=burst_gap(prev,hit)
         if gap:
             inferred.extend(gap)

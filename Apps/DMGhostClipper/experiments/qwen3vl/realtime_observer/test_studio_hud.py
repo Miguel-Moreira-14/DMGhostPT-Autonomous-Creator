@@ -127,6 +127,35 @@ class HudTests(unittest.TestCase):
         events[-1]["review"]="rejected"
         self.assertEqual(kill_summary(events)["inferred"],[])
 
+    def test_gap_requires_two_frames_and_ignores_spectating(self):
+        from studio_hud import recover_gaps, kill_summary, Image
+        from unittest.mock import patch
+        box=Image.new("L",(160,32))
+        box.paste(255,(30,0,50,32))
+        def frames(*args):
+            for t in (3,3.25,4,4.5):
+                yield t,box
+        def event(n,t):
+            return dict(at=t,kind="elimination",source="HUD ordinal",
+                        evidence=json.dumps(dict(ordinal=n,counter_match=True,gap=[n-1])))
+        anchors=[event(9,1),event(11,6)]
+        with patch("studio_hud.gap_frames",frames),patch("studio_hud.read") as reader:
+            reader.side_effect=["10TH KILL","11TH KILL"]
+            args=({"path":"x","duration":12},anchors,[dict(text="SPECTATING",at=3)],Mock)
+            self.assertFalse(recover_gaps(*args))
+            reader.side_effect=["10TH KILL","10TH KILL"]
+            found=recover_gaps(*args)
+            self.assertEqual(kill_summary(anchors+found)["direct"],[9,10,11])
+            self.assertTrue(json.loads(found[0]["evidence"])["recovered"])
+            from studio_hud import include_recovered
+            queue=[dict(candidate=dict(events=anchors+found),status="selected")]
+            self.assertEqual(kill_summary(include_recovered(anchors,queue*2))["direct"],[9,10,11])
+            anchors.append(dict(kind="double_kill",at=10))
+            reader.side_effect=["",""]
+            self.assertFalse(recover_gaps(*args))
+            self.assertEqual(kill_summary(anchors)["inferred"],[10])
+            self.assertGreater(anchors[1]["double_until"],10)
+
     def test_stalled_render(self):
         cap=Capture(Mock())
         cap.render_count=55

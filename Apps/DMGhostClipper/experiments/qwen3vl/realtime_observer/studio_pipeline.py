@@ -440,6 +440,14 @@ class Pipeline:
         if not any(e.get("source")=="HUD ordinal" for e in events):
             from studio_hud import recorded_cards
             events.extend(recorded_cards(observations))
+        if media["height"]>media["width"] and ai.c.get("ocr") and not req["partner"]:
+            from studio_hud import recover_gaps
+            stage("A verificar baixas em falta no HUD")
+            def check_gap():
+                l.checkpoint(asset)
+                if self.stop and self.stop.is_set():
+                    raise InterruptedError()
+            events.extend(recover_gaps(media,events,observations,lambda:ai.ocr(ai.c["ocr"]),check_gap))
         matches = list(self.engines.matches(observations,media["duration"]))
         for i,m in enumerate(matches):
             l.put(asset+":m"+str(i),asset,m)

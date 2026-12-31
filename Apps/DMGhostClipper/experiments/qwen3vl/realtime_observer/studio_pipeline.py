@@ -25,7 +25,7 @@ def victory_title(project, finale):
         return
     at=finale.events[0]["at"]
     for offset,cut in zip(fx.starts(project.cuts),project.cuts):
-        if cut.start==finale.start and cut.start<=at<cut.end:
+        if cut.start<=at<cut.end:
             length=min(3.2,(cut.end-at)/cut.speed)
             if length>=.6:
                 project.layers.append(layers.Layer("Texto",offset+(at-cut.start)/cut.speed,
@@ -446,7 +446,7 @@ class Pipeline:
         weights = dict(settings["IA"]["weights"])
         if c.get("mode")=="Resurgence":
             weights.setdefault("squad_wipe",42)
-        length = 12 if req["budget"]>=30 else 15
+        length = 12
         profile = dict(c,duration=length,event_margins={})
         picks = self.engines.select(events,media["duration"],length,max(1,len(events)),
             matches,weights,settings["IA"]["dedup_seconds"],
@@ -456,15 +456,15 @@ class Pipeline:
         if self.combat_only:
             picks = combat_cuts(picks,observations,matches)
         from studio_editorial import victory_cut
-        finale=victory_cut(media,observations,events,req["budget"])
+        finale=victory_cut(media,observations,events,10)
         if finale:
             picks.append(finale)
-        selected = montage_order(picks,req["budget"])
+        selected = montage_order(picks)
         if not selected:
             raise ValueError("Sem momentos confirmados. Revê o original na biblioteca.")
         stage("A construir montagem")
-        for i,pick in enumerate(picks):
-            payload=dict(rank=i,candidate=asdict(pick),status="selected" if pick in selected else "pending")
+        for i,pick in enumerate(selected):
+            payload=dict(rank=i,candidate=asdict(pick),status="selected")
             l.change("insert or replace into items(id,asset,type,v,payload) values(?,?,?,?,?)",
                      f"{asset}:rank:{i}",asset,"CandidateQueue",1,dump(payload))
         cuts=[]

@@ -74,7 +74,7 @@ class Capture:
         self.render_time = 0
         self.scan_time = 0
         self.no_signal = False
-        self.restore_buffer = False
+        self.external_recording = None
         self.restart_at = 0
         self.archive_scan = None
         self.archive_time = 0
@@ -137,6 +137,10 @@ class Capture:
         state = self.obs.get_aitum_status(*c["canvas"])
         active = state["recording"]
         if command=="StartRecord" and not active:
+            if c.get("capture_mode")=="Backtrack":
+                raise ValueError("Seleciona Gravação no painel")
+            if state.get("backtrack"):
+                self.obs.stop_aitum_backtrack(*c["canvas"])
             reply = self.obs.start_aitum_recording(*c["canvas"])
         elif command=="StopRecord" and active and self.owned:
             reply = self.obs.stop_aitum_recording(*c["canvas"])
@@ -146,11 +150,6 @@ class Capture:
             raise ValueError("Aitum recusou a gravação")
         self.auto_record = False
         self.owned = command=="StartRecord"
-        if self.owned:
-            self.restore_buffer=bool(state.get("backtrack"))
-            self.restart_at=0
-        elif self.restore_buffer:
-            self.restart_at=time.monotonic()+2
         if command=="StopRecord":
             self.recording_stopped()
         self.lib.log("Aitum vertical · "+command)
@@ -192,7 +191,18 @@ class Capture:
         self.preview = frame
         return im.resize((1920,1080)),frame
 
+    def replay_allowed(self,c):
+        return (c.get("capture_mode","Backtrack")=="Backtrack"
+                and not self.recording and not self.owned and not self.external_recording)
+
     def flush_pending(self,c,now):
+        if not self.replay_allowed(c):
+            for item in self.pending:
+                item["status"]="Momento marcado · sem Backtrack"
+                self.log_candidate(item)
+            self.pending.clear()
+            self._fight_save=None
+            return
         # Aitum can acknowledge a second save while the first is still writing
         # and produce only one file. Share a replay, never the kill evidence.
         ordered = sorted(self.pending, key=lambda x: x["due"])
@@ -299,14 +309,15 @@ class Capture:
                     self.last_signal.clear()
                     self._fight_save = None
                     self.activity_event("Jogo iniciado","ok")
-                if event == "started" and not self.recording:
+                if event == "started" and c.get("capture_mode")!="Backtrack" and not self.recording:
                     self.command("StartRecord",c)
                     self.auto_record = True
                 elif event == "ended":
                     from studio_matches import ended
                     self.finished_at=time.time()
                     self.activity_event("Fim de jogo","ok")
-                    ended(self.lib,start,self.finished_at)
+                    if c.get("capture_mode")!="Backtrack" or self.recording:
+                        ended(self.lib,start,self.finished_at)
                     if self.owned and self.auto_record:
                         for item in self.pending:
                             item.update(due=time.monotonic(),review=True)
@@ -350,11 +361,14 @@ class Capture:
         latest=t+max(0,c["buffer_seconds"]-2)
         if item["due"]>latest:
             item.update(due=latest,review=True)
+        if self.replay_allowed(c):
+            self.pending.append(item)
+        else:
+            item["status"]="Momento marcado · sem Backtrack"
         self.log_candidate(item)
-        self.pending.append(item)
         self.moment_count+=1
         if hit and hit.get("inferred"):
-            self.activity_event(f"Baixa {hit['inferred'][0]} inferida · mesmo Backtrack","moment")
+            self.activity_event(f"Baixa {hit['inferred'][0]} inferida · mesma sequência","moment")
         name={"elimination":"Eliminação","double_kill":"Baixa dupla","triple_kill":"Baixa tripla",
               "quad_kill":"Baixa quádrupla","multi_kill":"Várias baixas","squad_wipe":"Equipa eliminada",
               "victory":"Vitória"}.get(key,"Momento")
@@ -393,15 +407,18 @@ class Capture:
                 if self.owned and self.recording is True and s["recording"] is False:
                     self.recording_stopped()
                 self.recording = s["recording"]
-                if self.restart_at and not self.recording and time.monotonic()>=self.restart_at:
-                    self.restart_at=0
-                    self.restore_buffer=False
-                    if not s.get("backtrack"):
-                        self.obs.start_aitum_backtrack(*c["canvas"])
-                        self.lib.log("A repor o Backtrack após a gravação vertical")
+                self.external_recording = (self.obs.request("GetRecordStatus")["outputActive"] is not False
+                    if c.get("capture_mode")=="Backtrack" else False)
+                want = c.get("capture_mode")=="Backtrack" and not self.recording and not self.external_recording
+                if not want:
+                    self.flush_pending(dict(c,capture_mode="Gravação"),time.monotonic())
+                if bool(s.get("backtrack")) != want and time.monotonic()>=self.restart_at:
+                    self.restart_at=time.monotonic()+3
+                    toggle=self.obs.start_aitum_backtrack if want else self.obs.stop_aitum_backtrack
+                    toggle(*c["canvas"])
                 if not self.recording:
                     self.owned = False
-                self.status = "Aitum · " + ("a gravar" if self.recording else "Backtrack ativo" if s.get("backtrack") else "buffer inativo")
+                self.status = "Aitum · " + ("a gravar" if self.recording else "Backtrack ativo" if want and s.get("backtrack") else "buffer inativo")
             except Exception:
                 self.status = "Aitum indisponível"
                 self.recording = None
@@ -448,7 +465,12 @@ class Capture:
         self.ensure_vertical(c)
         if not self.obs or not Path(c["backtrack"]).is_dir() or not c["backtrack"]:
             raise ValueError("Verifica OBS e a pasta Backtrack")
-        if not self.obs.get_aitum_status(*c["canvas"]).get("backtrack"):
+        if not self.replay_allowed(c):
+            raise ValueError("Backtrack desativado durante a gravação")
+        state=self.obs.get_aitum_status(*c["canvas"])
+        if state.get("recording") is not False or self.obs.request("GetRecordStatus").get("outputActive") is not False:
+            raise ValueError("Gravação ativa ou estado desconhecido")
+        if not state.get("backtrack"):
             raise ValueError("Backtrack inativo")
         from datetime import datetime
         token = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f_Backtrack")

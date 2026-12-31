@@ -60,6 +60,8 @@ class ArchiveTests(unittest.TestCase):
         self.root.mkdir()
         cap = Capture(l)
         cap.obs = Mock()
+        cap.obs.get_aitum_status.return_value=dict(recording=False,backtrack=True)
+        cap.obs.request.return_value=dict(outputActive=False)
         cap.obs.save_aitum_backtrack.return_value = {"success": True}
         token = cap.backtrack(
             dict(

@@ -107,15 +107,9 @@ def montage_prompt(app, row):
     line("PARTIDA TERMINADA!" if row["started"] else "Criar montagem",18)
     line(f'{Path(media["path"]).name}   ·   {media["width"]} × {media["height"]}',10,MUTED)
     line("A gravação está disponível. Queres que o DMGhostPT Creator analise esta gravação e prepare uma montagem automática com os melhores momentos?")
-    line("Duração máxima",10,MUTED)
-    seconds=tk.IntVar(win,value=row["budget"])
-    bar=tk.Frame(win,bg=PANEL)
-    bar.pack(anchor="w")
-    for n in (15,30,60,90):
-        tk.Radiobutton(bar,text=f"{n} s",variable=seconds,value=n,indicatoron=False,
-                       bg=CARD,fg=FG,selectcolor=RED,relief="flat",padx=16,pady=6).pack(side="left",padx=3)
+    line("Duração automática · Todos os combates confirmados e a vitória, sem limite de tempo.",10,MUTED)
     def answer(value):
-        decide(lib,row["id"],value,seconds.get())
+        decide(lib,row["id"],value)
         win.destroy()
         if value=="queued":
             app.show("Fila de processamento")
@@ -312,6 +306,23 @@ def dashboard(a):
     panel.pack(side="right",fill="y",padx=(14,0))
     panel.pack_propagate(False)
     match_panel(a,panel)
+    a.capture_choice=tk.StringVar(panel,value=a.lib.settings()["Configurações"]["capture_mode"])
+    def switch_mode():
+        cfg=a.lib.settings()["Configurações"]
+        try:
+            a.lib.configure("Configurações",dict(cfg,capture_mode=a.capture_choice.get()))
+        except ValueError as exc:
+            a.capture_choice.set(cfg["capture_mode"])
+            messagebox.showwarning("Modo de captura",str(exc))
+    modes=tk.Frame(panel,bg=PANEL)
+    modes.pack(fill="x",pady=(0,6))
+    a.mode_buttons=[]
+    for mode in ("Gravação","Backtrack"):
+        button=tk.Radiobutton(modes,text=mode,variable=a.capture_choice,value=mode,
+            command=switch_mode,indicatoron=False,bg=CARD,fg=FG,selectcolor=RED,
+            relief="flat",pady=6)
+        button.pack(side="left",expand=True,fill="x")
+        a.mode_buttons.append(button)
     a.record_btn=btn(panel,"Iniciar gravação",lambda:send(a,"StopRecord" if a.recording else "StartRecord"),True)
     a.record_btn.pack(fill="x",pady=(0,6))
     a.clip_btn=btn(panel,"Guardar Backtrack",lambda:send(a,"backtrack"))
@@ -429,9 +440,12 @@ def update_home(a,c):
     for light,(ok,value) in zip(a.lights,[(bool(a.preview_frame),"Ligado" if a.preview_frame else "Verificar"),
                   (active,"Ativa" if active else "Em pausa"),(a.buffer,f'{c["buffer_seconds"]} s' if a.buffer else "Inativo")]):
         light.config(text="●  "+value,fg=GREEN if ok else GOLD)
+    replay=c["capture_mode"]=="Backtrack"
+    for button in a.mode_buttons:
+        button.configure(state="disabled" if a.recording else "normal")
     a.record_btn.configure(text="Parar gravação" if a.recording else "Iniciar gravação",
-        state="disabled" if (a.recording and not a.owned) or a.recording is None else "normal")
-    a.clip_btn.configure(text=f'Guardar últimos {c["buffer_seconds"]} s',state="normal" if a.buffer else "disabled")
+        state="disabled" if (replay and not a.recording) or (a.recording and not a.owned) or a.recording is None else "normal")
+    a.clip_btn.configure(text=f'Guardar últimos {c["buffer_seconds"]} s',state="normal" if replay and a.buffer and a.recording is False else "disabled")
     if a.notice:
         a.feedback.config(text=a.notice)
         if not a.feedback.winfo_manager():
@@ -729,6 +743,7 @@ def save(a):
             messagebox.showwarning("Verifica a definição",a.titles[k]+"\n"+HELP[k])
             return
     if a.page=="Configurações":
+        values["capture_mode"]=a.lib.settings()[a.page]["capture_mode"]
         if values["canvas"][0]>=values["canvas"][1]:
             messagebox.showwarning("Formato vertical","A altura deve ser superior à largura.")
             return

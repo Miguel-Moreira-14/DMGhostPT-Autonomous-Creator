@@ -114,7 +114,7 @@ def native_moments(media, live, config):
 
 
 def combat_cuts(picks, observations, matches=()):
-    """Keep only fights anchored to confirmed kills. Budget is a ceiling."""
+    """Keep only fights anchored to confirmed kills."""
     import re
     result=[]
     for pick in picks:
@@ -144,25 +144,24 @@ def combat_cuts(picks, observations, matches=()):
     return result
 
 
-def montage_order(picks, budget):
-    """Choose whole, non-overlapping fights, diversifying ties and preserving chronology."""
-    chosen, unused, seen = [], list(picks), {}
-    while unused:
-        def score(p):
-            kind = p.events[0]["kind"]
-            hud = sum(e.get("source")=="HUD ordinal" for e in p.events)
-            return p.score + 18*min(hud,3) - 12*seen.get(kind,0), -p.start
-        p = max(unused,key=score)
-        unused.remove(p)
-        if p.end-p.start > budget+.001 or any(p.start<q.end and q.start<p.end for q in chosen):
+def montage_order(picks, budget=None):
+    """Keep every validated interval, including requests from older versions."""
+    result = []
+    for p in sorted(picks, key=lambda x: x.start):
+        if p.end <= p.start:
             continue
-        if p.end-p.start < .5:
+        if not result or p.start > result[-1].end:
+            result.append(p)
             continue
-        chosen.append(p)
-        kind = p.events[0]["kind"]
-        seen[kind] = seen.get(kind,0)+1
-        budget -= p.end-p.start
-    return sorted(chosen,key=lambda p:p.start)
+        prev = result[-1]
+        events = list(prev.events)
+        for event in p.events:
+            if event not in events:
+                events.append(event)
+        result[-1] = HighlightCandidate(prev.start, max(prev.end,p.end),
+            max(prev.score,p.score), prev.reason+" · "+p.reason, events)
+    return result
+
 
 def victory_cut(media, observations, events, budget):
     """Confirm the finale even when the vertical crop hides the V and Y."""

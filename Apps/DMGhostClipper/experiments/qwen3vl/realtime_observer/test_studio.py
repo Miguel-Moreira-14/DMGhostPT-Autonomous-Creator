@@ -15,10 +15,28 @@ class Tests(unittest.TestCase):
     def test_aitum(self):
         c = Capture(self.l)
         c.obs = Mock()
+        c.obs.get_aitum_status.return_value=dict(recording=False,backtrack=True)
+        c.obs.request.return_value=dict(outputActive=False)
         c.obs.save_aitum_backtrack.return_value = {"success": True}
         token = c.backtrack(dict(backtrack=str(self.folder), canvas=[1080, 1920]))
         self.assertEqual(self.l.rows("select status from requests")[0][0], "accepted")
         self.assertFalse(self.l.rows("select * from items"))
+
+    def test_recording_excludes_replays(self):
+        cap=Capture(self.l)
+        cap.obs=Mock()
+        cfg=dict(backtrack=str(self.folder),canvas=[1080,1920],capture_mode="Backtrack")
+        for vertical,horizontal in [(True,False),(False,True),(None,False),(False,None)]:
+            cap.obs.get_aitum_status.return_value=dict(recording=vertical,backtrack=True)
+            cap.obs.request.return_value=dict(outputActive=horizontal)
+            with self.assertRaises(ValueError):
+                cap.backtrack(cfg)
+        cfg["capture_mode"]="Gravação"
+        cap.pending=[dict(id="kill",kind="elimination",hit=dict(ordinal=4))]
+        cap.flush_pending(cfg,10)
+        self.assertFalse(cap.pending)
+        self.assertIn("ordinal",self.l.rows("select payload from items where id='kill'")[0][0])
+        cap.obs.save_aitum_backtrack.assert_not_called()
 
     def test_recovery(self):
         self.l.enqueue("1", "test", 1)
@@ -72,6 +90,8 @@ class Tests(unittest.TestCase):
         from PIL import Image
         cap.snapshot = Mock(return_value=(Image.new("RGB",(1920,1080)),b"frame"))
         cap.worker.request.return_value = {"regions": [{"text": "TRIPLE KILL"}]}
+        cap.obs.get_aitum_status.return_value=dict(recording=False,backtrack=True)
+        cap.obs.request.return_value=dict(outputActive=False)
         cap.obs.save_aitum_backtrack.return_value = {"success": True}
         cfg = dict(backtrack=str(self.folder), live_source="Game", canvas=[1080, 1920])
         cfg.update(source_confirmed=True,buffer_seconds=30,before_seconds=15,after_seconds=0,sync_samples=[0,0])

@@ -139,13 +139,13 @@ def manual(lib, asset):
     return lib.rows("select * from montages where asset=?",asset)[0]
 
 
-def decide(lib, key, action, seconds=60):
-    if action not in ("later","declined","queued") or seconds not in (15,30,60,90):
+def decide(lib, key, action, seconds=0):
+    if action not in ("later","declined","queued"):
         raise ValueError("Decisão inválida")
     with lib.db:
         changed = lib.db.execute("""update montages set state=?,budget=? where id=?
             and asset is not null and state in ('pending','later','declined')""",
-            (action,seconds,key)).rowcount
+            (action,0,key)).rowcount
         if changed and action=="queued":
             asset = lib.db.execute("select asset from montages where id=?",(key,)).fetchone()[0]
             lib.db.execute("""insert into jobs(id,kind,arg) values(?,'analyse',?)

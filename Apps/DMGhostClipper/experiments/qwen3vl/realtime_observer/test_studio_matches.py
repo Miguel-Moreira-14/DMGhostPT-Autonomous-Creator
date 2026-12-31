@@ -121,7 +121,8 @@ class MatchTests(unittest.TestCase):
     def test_order_and_words(self):
         picks=[HighlightCandidate(t,t+10,score,"test",[dict(kind="action")])
                for t,score in [(20,85),(2,78),(5,30),(50,20)]]
-        self.assertEqual([p.start for p in montage_order(picks,20)],[2,20])
+        self.assertEqual([p.start for p in montage_order(picks,20)],[2,20,50])
+        self.assertEqual(montage_order(picks,20)[0].end,15)
         p=Project([Cut("x",12,2),Cut("x",30,20,style="Realce",captions=[[21,21.5,"Olá"]])])
         self.assertIn("00:00:11,000",p.srt())
         ass=fx.animated(p,"&H0000FFFF",1080,1920)

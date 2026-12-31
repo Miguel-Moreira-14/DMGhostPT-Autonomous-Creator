@@ -31,7 +31,7 @@ class PreviewTests(unittest.TestCase):
         r=fit(10,30,800,600)
         self.assertEqual((r.left,r.top,r.right,r.bottom),(10,105,810,555))
 
-    def test_restore_backtrack(self):
+    def test_recording_does_not_restore_backtrack(self):
         cap=Capture(Mock())
         cap.obs=Mock()
         cap.obs.get_aitum_status.side_effect=[
@@ -48,4 +48,5 @@ class PreviewTests(unittest.TestCase):
         cap.command("StopRecord",cfg)
         with patch("studio_capture.time.monotonic",return_value=cap.restart_at+1):
             cap.poll(cfg)
-        cap.obs.start_aitum_backtrack.assert_called_once_with(1080,1920)
+        cap.obs.start_aitum_backtrack.assert_not_called()
+        cap.obs.stop_aitum_backtrack.assert_called_once_with(1080,1920)

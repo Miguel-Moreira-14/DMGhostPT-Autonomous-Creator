@@ -46,9 +46,18 @@ class FinalTests(unittest.TestCase):
         win=victory_cut(media,[],events,15)
         self.assertEqual((win.start,win.end),(120,130))
         fight=HighlightCandidate(96,108,90,"fight",[hit(102)])
-        self.assertEqual(montage_order([fight,win],15),[win])
+        self.assertEqual(montage_order([fight,win],15),[fight,win])
         self.assertIsNone(victory_cut(media,[dict(at=126,text="ENEMY VICTORY")],events,15))
         self.assertIsNone(victory_cut(media,[dict(at=126,text="SQUAD WIPED")],[],15))
+
+    def test_full_montage(self):
+        from studio_editorial import montage_order
+        from studio_core import HighlightCandidate
+        picks=[HighlightCandidate(t,t+8,80,"fight",[hit(t+5)]) for t in range(0,200,10)]
+        merged=montage_order(picks[::-1]+[HighlightCandidate(196,206,1000,"win",[dict(kind="victory",at=202)])],90)
+        self.assertEqual(len(merged),20)
+        self.assertEqual(sum(p.end-p.start for p in merged),168)
+        self.assertEqual(len(merged[-1].events),2)
 
     def test_dark_banner_cannot_confirm(self):
         from unittest.mock import patch

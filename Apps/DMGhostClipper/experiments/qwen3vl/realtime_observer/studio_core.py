@@ -22,6 +22,7 @@ DEFAULTS = {
         lead_fraction=0.6,
         event_margins={},
         obs="ws://127.0.0.1:4455",
+        capture_mode="Gravação",
         canvas=[1080, 1920],
         free_gb=20,
         stable_seconds=20,
@@ -328,7 +329,8 @@ class Library:
             ):
                 raise ValueError("Seleciona uma pasta absoluta para o arquivo.")
             if (
-                v["duration"] not in (15, 30, 60, 90)
+                v["capture_mode"] not in ("Gravação","Backtrack")
+                or v["duration"] not in (15, 30, 60, 90)
                 or v["fps"] not in (24, 30, 60)
                 or type(v["limit"]) != int
                 or type(v["fps"]) != int

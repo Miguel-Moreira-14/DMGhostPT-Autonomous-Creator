@@ -251,8 +251,6 @@ class App(tk.Tk):
                         except Exception:
                             self.sources=[]
                     self.buffer="Backtrack ativo" in cap.status
-                    if cap.obs and self.recording:
-                        self.buffer=cap.obs.get_aitum_status(*c["canvas"]).get("backtrack",False)
                     self.status = cap.status+" · "+cap.plan
                     if last != self.status:
                         l.log("OBS · " + self.status)

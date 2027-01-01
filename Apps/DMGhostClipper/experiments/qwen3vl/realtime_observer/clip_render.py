@@ -274,7 +274,8 @@ def caption_words(rows,allow_draft=False):
 
 
 class Job:
-    def __init__(self):
+    def __init__(self, *, hard_picture_cuts=False):
+        self.hard_picture_cuts=hard_picture_cuts
         self.cancelled=threading.Event()
         self.process=None
         self.progress=None
@@ -443,9 +444,11 @@ class Job:
             if c.fade:
                 t=min(c.fade,c.duration/2)
                 for chain,prefix in [(vf,"fade"),(af,"afade")]:
-                    if not getattr(c,"elapsed",0):
+                    internal=prefix=="fade" and self.hard_picture_cuts
+                    if not getattr(c,"elapsed",0) and (not internal or i==0):
                         chain.append(f"{prefix}=in:st=0:d={t}")
-                    chain.append(f"{prefix}=out:st={c.duration-t}:d={t}")
+                    if not internal or i==len(project.cuts)-1:
+                        chain.append(f"{prefix}=out:st={c.duration-t}:d={t}")
             graph.append(src+",".join(vf+["settb=AVTB","setpts=PTS-STARTPTS"])+f"[v{i}]")
             audio=f"[{i}:a:{c.track-1}]" if info[c.path][3] else f"anullsrc=r=48000:cl=stereo:d={c.end-c.start},"
             graph.append(audio+",".join(af)+f"[a{i}]")

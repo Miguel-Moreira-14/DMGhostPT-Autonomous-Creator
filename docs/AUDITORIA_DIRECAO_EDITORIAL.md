@@ -106,3 +106,40 @@ Estes são critérios de aceitação futuros, não resultados medidos. Usar sess
 | Texto e imagem | Referência manual PT-PT e EN por pista. Publicar WER, omissões e percentil 95 do erro de início de palavra (objetivo ≤200 ms). Zero colisões com HUD crítico e webcam, zero palavras inventadas aprovadas. |
 | Formato e tempo | 1080 × 1920 ou 1920 × 1080 quando cabível, 60 fps constantes na referência. Resumo não excede teto em mais de um quadro. Completa sem limite. Testar mais de cinco momentos. |
 | Integridade | Descodificação integral sem erros, hashes dos originais inalterados, nova saída por revisão, repetição determinística do plano, cancelamento e recomeço. Medir CPU, VRAM, tempo e disco com a RX real antes de alegar aceleração. |
+
+## Ensaio A/B executado após a auditoria
+
+A é o MP4 existente do projeto das 14h58. B é uma nova renderização local do mesmo projeto, sem passar por preto nas junções internas. A entrada do primeiro plano e a saída do último mantêm os fades visuais. Os fades de áudio permanecem nos quatro planos. Não foram gerados efeitos sonoros, música ou texto adicional. A gravação original continua com o digest da biblioteca.
+
+| Medida | A | B | Alvo |
+|---|---:|---:|---|
+| Tempo medido | 47,383333 s | 47,383333 s | Igual |
+| Formato | 1080 × 1920, 60 fps | 1080 × 1920, 60 fps | Igual |
+| Pistas | 3 | 3 | PCM idêntico em cada par |
+| Diferença máxima de metadados A/V | 4,646 ms | 4,646 ms | Sem aumento |
+| Mínimo de luminância aos 10,888 s | 0,00 | 49,47 | Sem preto artificial |
+| Mínimo de luminância aos 20,888 s | 0,00 | 73,61 | Sem preto artificial |
+| Mínimo de luminância aos 30,888 s | 0,00 | 72,17 | Sem preto artificial |
+| Quadros com média inferior a 6 nas três amostras | 2 + 1 + 1 | 0 + 0 + 0 | 0 |
+| Descodificação integral e controlo normal do Creator | Passou | Passou | Sem erro |
+
+Amostras de 18 quadros por junção, com início nove quadros antes do tempo nominal. Escala de cinzento de 0 a 255, redução a 54 × 96. Os números são específicos destas janelas. Uma cena escura legítima pode cruzar o mesmo limiar. A aprovação automática normal não avisou em A nem em B. Para cada par de pistas os hashes do PCM descodificado em s16le coincidiram. Isto isola o áudio entre as versões. Não mede o atraso da consola nem uma preferência humana.
+
+O conjunto de 155 testes passou, incluindo um novo teste de vídeo sintético que preserva o comportamento por omissão, a abertura e o fecho. A variante B usa a opção experimental `Job(hard_picture_cuts=True)`. A aplicação instalada e o comportamento por omissão do ramo continuam iguais. Não há alteração da seleção, do reconhecimento de voz, da ordem ou do enquadramento. Não se pode concluir que estas dimensões melhoraram.
+
+### Repetição
+
+Executar no diretório dos módulos do Creator, com o ambiente Python do projeto, FFmpeg e FFprobe já disponíveis. Usar um projeto local de confiança com cortes diretos, fades positivos, fontes acessíveis e o respetivo MP4 de referência. Fornecer um diretório novo. O utilitário não escreve na biblioteca. O resultado depende da versão do FFmpeg e das fontes disponíveis.
+
+```powershell
+python editorial_ab.py "projeto.dmgclip" "referencia.mp4" "ensaio-novo"
+python -m unittest test_clip_effects.PixelTests.test_picture_cuts_keep_outer_fades_and_old_default
+```
+
+O ensaio produz `B.mp4` e `ab.json`. Verificar os tempos e o áudio antes de mostrar os filmes em ordem aleatória. Avaliar separadamente compreensão da dupla, naturalidade das três mudanças de plano, legibilidade da fala e clareza do desfecho. A edição das 14h58 não contém vitória nem valida PT-PT suficiente. Repetir com a vitória das 17h46 e com uma sessão inédita antes de promover a opção. Os ficheiros multimédia e os caminhos locais ficam fora do repositório.
+
+| Artefacto | SHA-256 |
+|---|---|
+| Projeto usado | `aa39d11201b31f600f0ff46f98f244c802747ea0d00c84edf58335f71f2ed4bf` |
+| A | `f8db6119527a2010e791616ed63c81deb3948d7142c0bbe14b121905b4724d9d` |
+| B | `52f47938d19d814ea97bd61367de9b6d9846f273e6c942960a0f579a60b9a172` |

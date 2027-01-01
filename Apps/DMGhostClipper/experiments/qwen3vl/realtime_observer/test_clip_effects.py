@@ -62,6 +62,16 @@ class PixelTests(unittest.TestCase):
             "-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","-"],creationflags=FLAGS)
         return Image.frombytes("RGB",(256,144),data)
 
+    def test_picture_cuts_keep_outer_fades_and_old_default(self):
+        project=Project([replace(self.c,end=1,fade=.08),
+                         replace(self.c,start=1,fade=.08)],fps=30)
+        old=self.job.render(project,self.folder/"old.mp4")
+        new=Job(hard_picture_cuts=True).render(project,self.folder/"new.mp4")
+        self.assertLess(self.frame(old,1).getpixel((10,10))[1],18)
+        self.assertGreater(self.frame(new,1).getpixel((10,10))[1],190)
+        self.assertLess(self.frame(new,0).getpixel((10,10))[1],18)
+        self.assertLess(self.frame(new,1.96).getpixel((10,10))[1],155)
+
     def test_follow(self):
         keys,lost=fx.track(self.job,self.c,0,25,50,FLAGS)
         self.assertFalse(lost)

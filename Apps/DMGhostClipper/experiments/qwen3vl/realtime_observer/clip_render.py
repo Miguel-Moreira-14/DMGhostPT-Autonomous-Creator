@@ -274,7 +274,8 @@ def caption_words(rows,allow_draft=False):
 
 
 class Job:
-    def __init__(self, *, hard_picture_cuts=False):
+    def __init__(self, *, hard_picture_cuts=False, bypass_unity_tempo=False):
+        self.bypass_unity_tempo=bypass_unity_tempo
         self.hard_picture_cuts=hard_picture_cuts
         self.cancelled=threading.Event()
         self.process=None
@@ -438,7 +439,8 @@ class Job:
                 vf.append("deshake=search=less:edge=mirror")
             vf.extend(fx.filters(c,w,h))
             af=["asetpts=PTS-STARTPTS","aresample=48000","aformat=channel_layouts=stereo",
-                f"atempo={c.speed}",f"volume={c.volume/100}","apad",f"atrim=duration={c.duration}"]
+                *([] if self.bypass_unity_tempo and c.speed==1 else [f"atempo={c.speed}"]),
+                f"volume={c.volume/100}","apad",f"atrim=duration={c.duration}"]
             if c.denoise:
                 af.insert(2,"afftdn=nr=12:nf=-35")
             if c.fade:

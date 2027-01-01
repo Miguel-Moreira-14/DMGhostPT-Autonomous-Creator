@@ -172,7 +172,11 @@ def compose(p,args,graph,tmp,w,h,fps,duration,extra=0):
     if p.music:
         args+=["-stream_loop","-1","-ss",str(getattr(p,"music_start",0)%audio_duration(p.music)),"-protocol_whitelist","file,pipe","-i",p.music]
         graph.append(f"[{index}:a:0]aresample=48000,volume={p.mix/100},atrim=duration={duration}[bed]")
-        if p.duck:
+        if p.duck and hasattr(p,"voice_envelope"):
+            from editing_director import duck_filter
+            graph.append("[bed]"+duck_filter(p.voice_envelope)+"[quiet]")
+            audio.append("quiet")
+        elif p.duck:
             graph.extend(["[audio]asplit[main][side]","[bed][side]sidechaincompress=threshold=0.035:ratio=8:attack=15:release=450[quiet]"])
             audio[0]="main"
             audio.append("quiet")

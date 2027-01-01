@@ -451,6 +451,9 @@ class Job:
                         chain.append(f"{prefix}=in:st=0:d={t}")
                     if not internal or i==len(project.cuts)-1:
                         chain.append(f"{prefix}=out:st={c.duration-t}:d={t}")
+            if getattr(self,"editing",None) is not None:
+                src=self.editing.segment(graph,i,src,vf,w,h,fps,c)
+                vf=[]
             graph.append(src+",".join(vf+["settb=AVTB","setpts=PTS-STARTPTS"])+f"[v{i}]")
             audio=f"[{i}:a:{c.track-1}]" if info[c.path][3] else f"anullsrc=r=48000:cl=stereo:d={c.end-c.start},"
             graph.append(audio+",".join(af)+f"[a{i}]")

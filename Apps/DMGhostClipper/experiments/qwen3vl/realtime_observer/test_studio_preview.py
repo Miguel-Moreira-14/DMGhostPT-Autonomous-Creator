@@ -31,6 +31,25 @@ class PreviewTests(unittest.TestCase):
         r=fit(10,30,800,600)
         self.assertEqual((r.left,r.top,r.right,r.bottom),(10,105,810,555))
 
+    def test_linked_buffer_never_cycles_during_recording(self):
+        from pathlib import Path
+        cap=Capture(Mock())
+        cap.lib.home=Path(".")
+        cap.lib.rows.return_value=[]
+        cap.obs=Mock()
+        cap.url=("ws://localhost",None)
+        cfg=dict(obs=cap.url[0],canvas=[1080,1920],recordings="",backtrack="",capture_mode="Gravação")
+        cap.obs.get_aitum_status.return_value=dict(recording=True,backtrack=True)
+        for t in range(0,275,3):
+            with patch("studio_capture.time.monotonic",return_value=t+100):
+                cap.poll(cfg)
+        self.assertTrue(cap.recording)
+        cap.obs.stop_aitum_backtrack.assert_not_called()
+        cap.obs.save_aitum_backtrack.assert_not_called()
+        cap.obs.get_aitum_status.return_value=dict(recording=False,backtrack=True)
+        cap.poll(cfg)
+        cap.obs.stop_aitum_backtrack.assert_called_once()
+
     def test_recording_does_not_restore_backtrack(self):
         cap=Capture(Mock())
         cap.obs=Mock()

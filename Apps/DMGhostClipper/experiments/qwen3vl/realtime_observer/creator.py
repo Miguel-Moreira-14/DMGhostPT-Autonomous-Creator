@@ -564,6 +564,7 @@ class App(tk.Tk):
         messagebox.showinfo("HUD · gravação selecionada",
             f"Total estimado: {summary['total']}\n"
             f"Ordinais lidos: {summary['direct']}\n"
+            f"Confirmadas por marcador e medalha: {summary.get('score',[])}\n"
             f"Inferidos por sequência ou medalha: {summary['inferred']}")
 
     def play_selected(self):

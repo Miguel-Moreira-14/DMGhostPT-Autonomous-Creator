@@ -91,7 +91,7 @@ def refine_calls(model, rows, path, start, duration, lead):
     phrases,_=model.transcribe(samples,language="en",beam_size=4,temperature=0,
         word_timestamps=True,condition_on_previous_text=False,repetition_penalty=1.1,
         no_repeat_ngram_size=6,max_new_tokens=96,
-        hotwords="Warzone, tac map, loadout, squad, UAV, gas, target, kill, down, Gulag, enemy, mags, player")
+        hotwords="squadmate, squadmates, tac map, loadout, squad, UAV, gas, target, kill, down, Gulag, enemy, mags, player")
     def norm(text):
         return re.sub(r"[^a-z0-9]","",text.casefold())
     for phrase in phrases:
@@ -137,7 +137,7 @@ def montage(model, manifest, output):
                 clock-=.2
             segments,info=model.transcribe(chunk,language="pt" if mic and plan["pt"] else None,
                 beam_size=5,max_new_tokens=160,
-                hotwords=None if mic else "Warzone, tac map, loadout, squad, UAV, gas, target, kill, down, Gulag, enemy, mags, player",
+                hotwords=None if mic else "squadmate, squadmates, tac map, loadout, squad, UAV, gas, target, kill, down, Gulag, enemy, mags, player",
                 temperature=0,word_timestamps=True,condition_on_previous_text=False,
                 repetition_penalty=1.05 if mic else 1.1,no_repeat_ngram_size=6,vad_filter=False)
             segments=list(segments)

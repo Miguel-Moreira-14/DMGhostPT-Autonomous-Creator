@@ -36,6 +36,17 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(w.observe(stats,13),("ended",2))
         self.assertIsNone(w.observe(stats,14))
 
+    def test_requeue_never_restarts_on_packet_overlay(self):
+        w=MatchWatch()
+        w.start=2
+        w.detector.in_match=True
+        for t in [10,11]:
+            w.observe("MATCH SUMMARY 11TH PLACE SCOREBOARD",t)
+        self.assertFalse(w.detector.in_match)
+        for t in range(12,35):
+            self.assertIsNone(w.observe("PING 12 MS PACKET LOSS 0%",t))
+        self.assertTrue(any(w.observe("DEPLOYING",t) for t in range(35,40)))
+
     def test_stop_resets_match_once(self):
         from studio_capture import Capture
         cap=Capture(self.lib)

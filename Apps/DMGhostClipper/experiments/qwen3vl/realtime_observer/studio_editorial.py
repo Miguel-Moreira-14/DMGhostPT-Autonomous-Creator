@@ -113,7 +113,7 @@ def native_moments(media, live, config):
     return editorial([],events,[],[],duration,config)
 
 
-def combat_cuts(picks, observations, matches=()):
+def combat_cuts(picks, observations, matches=(), duration=None):
     """Keep only fights anchored to confirmed kills."""
     import re
     result=[]
@@ -131,7 +131,10 @@ def combat_cuts(picks, observations, matches=()):
         start=max(floor,max(pick.start,first-4.5)-2.0)
         end=min(pick.end,last+1.6)
         ceiling=next((m.end for m in matches if m.start<=last<m.end),float("inf"))
-        end=min(ceiling,max(end,max(e.get("double_until",0) for e in hits)))
+        if duration is not None:
+            ceiling=min(ceiling,duration)
+            end=max(end,last+3.5)
+        end=min(ceiling,max(end,max(max(e.get("double_until",0),e.get("award_until",0)) for e in hits)))
         if first-start<.5 or end-last<.35:
             continue
         text=" ".join(o["text"].upper() for o in observations if start<=o["at"]<end)

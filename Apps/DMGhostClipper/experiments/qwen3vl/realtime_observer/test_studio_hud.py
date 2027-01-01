@@ -132,7 +132,9 @@ class HudTests(unittest.TestCase):
         from unittest.mock import patch
         box=Image.new("L",(160,32))
         box.paste(255,(30,0,50,32))
-        def frames(*args):
+        def frames(path,start,end):
+            if end<=1:
+                return
             for t in (3,3.25,4,4.5):
                 yield t,box
         def event(n,t):
@@ -155,6 +157,25 @@ class HudTests(unittest.TestCase):
             self.assertFalse(recover_gaps(*args))
             self.assertEqual(kill_summary(anchors)["inferred"],[10])
             self.assertGreater(anchors[1]["double_until"],10)
+
+    def test_first_and_last_require_evidence(self):
+        from studio_hud import recover_gaps,kill_summary,Image
+        from unittest.mock import patch
+        box=Image.new("L",(160,32))
+        box.paste(255,(30,0,50,32))
+        media=dict(path="test",duration=30)
+        events=[dict(at=10,kind="elimination",source="HUD ordinal",evidence=json.dumps(dict(ordinal=2)))]
+        obs=[dict(at=18,text="ENEMY DOWN"),dict(at=28,text="ELIMINATIONS ASSISTS")]
+        def frames(*args):
+            yield 6,box
+            yield 6.25,box
+        with patch("studio_hud.gap_frames",frames),patch("studio_hud.results_frame",return_value=Image.new("RGB",(1080,600))),patch("studio_hud.read") as reader:
+            score=["ELIMINATIONS KILLS ASSISTS","Player 1200 4 3 1"]
+            reader.side_effect=score*2+["FEARLESS","KILL","1ST KILL","1ST KILL"]
+            found=recover_gaps(media,events,obs,Mock)
+            self.assertEqual(kill_summary(events+found),dict(direct=[1,2],score=[3],total=3,inferred=[]))
+            reader.side_effect=score+["ELIMINATIONS KILLS ASSISTS","Player 1200 5 4 1"]+["",""]
+            self.assertFalse(recover_gaps(media,events,obs,Mock))
 
     def test_stalled_render(self):
         cap=Capture(Mock())

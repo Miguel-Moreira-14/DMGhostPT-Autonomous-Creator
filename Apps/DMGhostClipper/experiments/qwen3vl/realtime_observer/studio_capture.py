@@ -412,7 +412,10 @@ class Capture:
                 want = c.get("capture_mode")=="Backtrack" and not self.recording and not self.external_recording
                 if not want:
                     self.flush_pending(dict(c,capture_mode="Gravação"),time.monotonic())
-                if bool(s.get("backtrack")) != want and time.monotonic()>=self.restart_at:
+                # Aitum can couple its internal buffer to the recording. Only
+                # reconcile it when idle. Saves remain gated in backtrack().
+                if (self.recording is False and not self.external_recording
+                        and bool(s.get("backtrack")) != want and time.monotonic()>=self.restart_at):
                     self.restart_at=time.monotonic()+3
                     toggle=self.obs.start_aitum_backtrack if want else self.obs.stop_aitum_backtrack
                     toggle(*c["canvas"])

@@ -462,7 +462,7 @@ class Pipeline:
         picks = editorial(picks,events,observations,matches,media["duration"],profile)
         from studio_editorial import combat_cuts
         if self.combat_only:
-            picks = combat_cuts(picks,observations,matches)
+            picks = combat_cuts(picks,observations,matches,duration=media["duration"])
         from studio_editorial import victory_cut
         finale=victory_cut(media,observations,events,10)
         if finale:

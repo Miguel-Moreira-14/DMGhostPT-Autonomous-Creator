@@ -218,6 +218,85 @@ def gap_frames(path, start, end, rate=4):
                 proc.kill()
 
 
+def results_frame(path,t):
+    data=subprocess.check_output(["ffmpeg","-v","error","-nostdin","-ss",str(t),
+        "-i",str(path),"-vf","scale=1080:1920,crop=1080:600:0:960",
+        "-frames:v","1","-pix_fmt","rgb24","-f","rawvideo","-"],timeout=20)
+    if len(data)==1080*600*3:
+        return Image.frombytes("RGB",(1080,600),data)
+
+
+def gold_text(im):
+    r,g,b=im.split()
+    mask=ImageChops.darker(ImageChops.subtract(r,b).point(lambda v:255 if v>45 else 0),
+                           ImageChops.subtract(g,b).point(lambda v:255 if v>22 else 0))
+    return ImageChops.darker(mask,r.point(lambda v:255 if v>135 else 0))
+
+
+def score_kills(worker,im):
+    # The local player's row is gold. Read the third numeric column, not eliminations.
+    header=read(worker,enlarged(im.crop((310,80,1080,155)).convert("L"),2)).upper()
+    if not re.search(r"ELIMINATIONS\s+KILLS\b",header):
+        return
+    row=read(worker,enlarged(gold_text(im.crop((0,160,1080,470))),2))
+    values=re.findall(r"\b\d+\b",row)
+    if len(values)==4:
+        score,elims,kills,assists=map(int,values)
+        if score>0 and 0<kills<=elims<=99 and kills+assists==elims:
+            return kills
+
+
+def closing_evidence(media,observations,worker_factory,check):
+    from contextlib import closing
+    candidates=[o["at"] for o in observations if o["at"]>=media["duration"]-45
+                and "ELIMINATIONS" in o["text"].upper() and "ASSISTS" in o["text"].upper()]
+    if not candidates:
+        return
+    with closing(worker_factory()) as worker:
+        for t in reversed(candidates):
+            check()
+            im=results_frame(media["path"],t)
+            total=score_kills(worker,im) if im else None
+            if not total:
+                continue
+            other=results_frame(media["path"],t+.25)
+            if other and score_kills(worker,other)==total:
+                return total,t
+
+
+def terminal_kill(media,observations,last,total,at,worker_factory,check):
+    """Credit a delayed award only with a unique down, a medal and the final score."""
+    import json
+    from contextlib import closing
+    if total!=last[1]+1:
+        return
+    recent=[o for o in observations if max(last[0]["at"],at-15)<o["at"]<at]
+    down=sorted(o["at"] for o in recent if re.search(r"ENEMY DOWN",o["text"],re.I))
+    if not down or down[-1]-down[0]>2 or any(re.search(
+            r"SPECTATING|KILLCAM",o["text"],re.I) for o in recent):
+        return
+    with closing(worker_factory()) as worker:
+        labels=[]
+        for i in range(1,13):
+            check()
+            t=at-i*.25
+            if t<=down[0]:
+                break
+            im=results_frame(media["path"],t)
+            if not im:
+                continue
+            box=im.crop((710,154,1080,356))
+            labels.extend([read(worker,enlarged(gold_text(box),3)),
+                           read(worker,enlarged(box.convert("L"),3))])
+            if (any("FEARLESS" in s.upper() for s in labels)
+                    and any(re.search(r"\bKILL\b",s,re.I) for s in labels)):
+                evidence=dict(ordinal=total,at=down[0],recovered=True,score_confirmed=True,
+                              award=labels,score_at=at,gap=[],counter_match=False)
+                return dict(kind="elimination",source="HUD ordinal",at=down[0],
+                            confidence=.9,evidence=json.dumps(evidence),
+                            award_until=min(media["duration"],at+1))
+
+
 def recover_gaps(media,events,observations,worker_factory,check=lambda:None):
     """Only add missing ordinals seen on independent frames between known hits."""
     import json
@@ -232,11 +311,24 @@ def recover_gaps(media,events,observations,worker_factory,check=lambda:None):
     blocked={int(o["at"]) for o in observations if re.search(
         r"KILLCAM|SPECTATING|PRE.MATCH|WARM[ -]?UP|GAME STARTS IN",o["text"],re.I)}
     extra=[]
+    if not anchors:
+        return extra
+    score=closing_evidence(media,observations,worker_factory,check)
+    if score and score[0]>=anchors[-1][1]:
+        tail=terminal_kill(media,observations,anchors[-1],*score,worker_factory,check)
+        if tail:
+            extra.append(tail)
+        else:
+            anchors.append((dict(at=score[1]),score[0]+1))
+    if anchors[0][1]>1:
+        warmup=max((o["at"]+1 for o in observations if o["at"]<anchors[0][0]["at"]
+                    and re.search(r"WARM[ -]?UP|GAME STARTS IN|PRE.MATCH",o["text"],re.I)),default=0)
+        anchors.insert(0,(dict(at=warmup),0))
     for (prev,n),(next_event,m) in zip(anchors,anchors[1:]):
         if m<=n+1 or next_event["at"]<=prev["at"]:
             continue
         tracker=Tracker()
-        tracker.last=n
+        tracker.last=n or None
         with closing(worker_factory()) as worker, closing(gap_frames(
                 media["path"],prev["at"],next_event["at"])) as frames:
             for t,box in frames:
@@ -258,7 +350,7 @@ def recover_gaps(media,events,observations,worker_factory,check=lambda:None):
                                       confidence=hit["confidence"],evidence=json.dumps(hit)))
                     if hit["ordinal"]==m-1:
                         break
-        if tracker.last!=n or m!=n+2:
+        if not next_event.get("evidence") or tracker.last!=n or m!=n+2:
             continue
         # A simultaneous double can jump straight to the second number.
         badge=next((e for e in events if e["kind"]=="double_kill"
@@ -325,5 +417,9 @@ def kill_summary(events):
         if any(e["kind"]=="double_kill" and 0<=e["at"]-hit["at"]<=8
                and e.get("review")!="rejected" for e in ordered):
             inferred.extend(hit["gap"])
-    return dict(direct=[h["ordinal"] for h in hits],inferred=inferred,
-                total=len(hits)+len(inferred))
+    summary=dict(direct=[h["ordinal"] for h in hits if not h.get("score_confirmed")],
+                 inferred=inferred,total=len(hits)+len(inferred))
+    score=[h["ordinal"] for h in hits if h.get("score_confirmed")]
+    if score:
+        summary["score"]=score
+    return summary

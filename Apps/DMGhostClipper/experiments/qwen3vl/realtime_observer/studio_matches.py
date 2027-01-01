@@ -65,12 +65,22 @@ class MatchWatch:
     def __init__(self):
         self.detector = MatchLifecycleDetector()
         self.start = None
+        self.await_deployment = False
         self.end_hits = 0
 
     def observe(self, text, utc, controls=""):
         results=results_screen(text) or requeue_lobby(text+" "+controls)
-        if not self.detector.in_match and results:
-            return
+        if not self.detector.in_match:
+            if results or re.search(r"PLAY AGAIN|LEAVE MATCH|MATCH SUMMARY|AFTER ACTION REPORT|[0-9]+(?:ST|ND|RD|TH) PLACE",text,re.I):
+                self.await_deployment=True
+                self.detector=MatchLifecycleDetector()
+                return
+            if self.await_deployment:
+                kind,signal=match_signal(text)
+                if kind!="start" and not (kind=="active" and re.search(
+                        r"CIRCLE|GAS IS MOVING|RESURGENCE COUNTDOWN|CONTRACT STARTED",signal or "",re.I)):
+                    return
+                self.await_deployment=False
         if self.detector.in_match and not results and incompatible_screen(text+" "+controls):
             self.end_hits = 0
             return
@@ -87,6 +97,7 @@ class MatchWatch:
             self.start = utc
             return "started", utc
         if change and change.event == "ended":
+            self.await_deployment=True
             return "ended", self.start
 
 
